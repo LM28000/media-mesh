@@ -75,6 +75,9 @@ MIGRATIONS: dict[int, str] = {
     );
     -- Piste audio choisie (remux / transcodage), pour recréer la session HLS à l'identique.
     ALTER TABLE playback_sessions ADD COLUMN audio_index INTEGER;
+    -- Image de fond (TMDB) pour l'en-tête des apps : on repasse sur les œuvres déjà reconnues pour la récupérer.
+    ALTER TABLE titles ADD COLUMN backdrop_path TEXT;
+    UPDATE titles SET tmdb_checked_at = NULL WHERE tmdb_id IS NOT NULL;
     """,
 }
 

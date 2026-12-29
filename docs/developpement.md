@@ -71,12 +71,15 @@ gateway : à chaque nouvelle version mineure, regénérer le fichier depuis l'ag
 
 ## API
 
+Contrat complet pour les apps : [`docs/api/openapi.json`](api/openapi.json), régénéré par `scripts/openapi.sh`
+(un test échoue s'il ne correspond plus au code). Les listes du catalogue portent un ETag (`If-None-Match` → 304).
+
 | Endpoint | Rôle |
 |---|---|
 | `GET /api/v1/titles?q=&kind=movie\|series&available=true` | Catalogue paginé |
 | `GET /api/v1/titles/{id}` | Fiche : sources (films) ou saisons/épisodes (séries) |
 | `GET /api/v1/nodes` | État des serveurs |
-| `POST /api/v1/items/{id}/play` | Choix de la source et du mode ; renvoie `direct_url` / `download_url` signées |
+| `POST /api/v1/items/{id}/play` | Choix de la source et du mode selon les capacités du lecteur (`player` web/app/external), version (`source_id`) et piste audio (`audio_index`, `audio_language`) au choix ; renvoie `direct_url` / `download_url` signées et les pistes |
 | `POST /api/v1/sessions/{id}/ping` · `DELETE /api/v1/sessions/{id}` | Position de lecture et renouvellement du jeton · fin de session |
 | `GET /api/v1/sources/{id}/integrity` | SHA-256 du fichier (calculé à la demande par l'agent) |
 | `GET\|HEAD /s/{jeton}/file[?dl=1]` | Flux relayé vers l'agent, `Range` transmis tel quel |
@@ -87,4 +90,11 @@ gateway : à chaque nouvelle version mineure, regénérer le fichier depuis l'ag
 | `GET /api/v1/admin/nodes` | Serveurs avec identifiant et adresse (Bearer admin ; `./mesh etat`) |
 | `DELETE /api/v1/admin/nodes/{id}` | Retire un serveur (Bearer admin) : ses fichiers quittent le catalogue, il ne peut plus se synchroniser |
 | `POST /api/v1/admin/join-tokens` | Jeton d'enrôlement d'un nouveau serveur (Bearer admin) |
+| `GET /auth/app/start` · `POST /auth/app/token` · `POST /auth/app/logout` | Connexion d'une app (PKCE, retour `meshapp://auth` ou `http://127.0.0.1:<port>/…`) → jeton d'appareil (`Authorization: Bearer mmd_…`) |
+| `POST /auth/device/start` · `POST /auth/device/token` · `POST /api/v1/devices/approve` | Connexion d'une TV par code (page web `#/appareils`) |
+| `GET /api/v1/me/devices` · `DELETE /api/v1/me/devices/{id}` | Appareils connectés, révocation |
+| `GET\|POST /api/v1/me/progress` | Positions et « déjà vu » : envoi différé (hors ligne, la plus récente gagne), lecture depuis `since` |
+| `GET /img/{w185\|w342\|w780\|w1280}/{fichier}` | Affiches et fonds TMDB relayés et mis en cache par la gateway |
+| `GET /s/{jeton}/sub/{idx}` | Sous-titres externes (agent ≥ 0.7 ; sinon 404 explicite) |
+| `GET /healthz` | État, version, `api_version`, `min_app_version` |
 | `POST /agent/v1/{enroll,heartbeat,sync/begin,sync/batch,sync/commit}` | Agents (signature HMAC) |

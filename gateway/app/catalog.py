@@ -2,36 +2,53 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from .db import get_conn
+from .images import image_url
 from .library import normalize, resolution_label
 from .users import current_user
 
 router = APIRouter(prefix="/api/v1", tags=["catalogue"], dependencies=[Depends(current_user)])
 
-POSTER_BASE = "https://image.tmdb.org/t/p/w342"
 
 # Une source est « disponible » si son fichier est présent et son nœud en ligne et activé.
 AVAILABLE = "s.present = 1 AND n.status = 'online' AND n.enabled = 1"
 
 
 def _poster(path: str | None) -> str | None:
-    return f"{POSTER_BASE}{path}" if path else None
+    return image_url("w342", path)
+
+
+def _backdrop(path: str | None) -> str | None:
+    return image_url("w1280", path)
+
+
+def etag_json(request: Request, data) -> Response:
+    """Réponse JSON avec ETag : un client qui a déjà cette version reçoit 304 sans corps (catalogue hors ligne des apps)."""
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    tag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+    headers = {"etag": tag, "cache-control": "private, no-cache"}
+    if tag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/titles")
 def list_titles(
+    request: Request,
     q: str | None = Query(default=None, max_length=200),
     kind: Literal["movie", "series"] | None = None,
     available: bool = False,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    page_size: int = Query(default=50, ge=1, le=1000),
     conn: sqlite3.Connection = Depends(get_conn),
-) -> dict:
+) -> Response:
     where, params = ["s.present = 1"], []
     if kind:
         where.append("t.kind = ?")
@@ -42,7 +59,7 @@ def list_titles(
             params.append(f"%{word}%")
     having = "HAVING available_sources > 0" if available else ""
     base = f"""
-        SELECT t.id, t.kind, t.title, t.original_title, t.year, t.tmdb_id, t.poster_path,
+        SELECT t.id, t.kind, t.title, t.original_title, t.year, t.tmdb_id, t.poster_path, t.backdrop_path,
                COUNT(DISTINCT s.id) AS total_sources,
                COUNT(DISTINCT CASE WHEN {AVAILABLE} THEN s.id END) AS available_sources,
                COUNT(DISTINCT i.id) AS total_items,
@@ -60,7 +77,7 @@ def list_titles(
         f"{base} ORDER BY t.title COLLATE NOCASE, t.year LIMIT ? OFFSET ?",
         [*params, page_size, (page - 1) * page_size],
     ).fetchall()
-    return {
+    return etag_json(request, {
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -73,6 +90,7 @@ def list_titles(
                 "year": r["year"],
                 "tmdb_id": r["tmdb_id"],
                 "poster_url": _poster(r["poster_path"]),
+                "backdrop_url": _backdrop(r["backdrop_path"]),
                 "available": r["available_sources"] > 0,
                 "total_sources": r["total_sources"],
                 "available_sources": r["available_sources"],
@@ -84,7 +102,7 @@ def list_titles(
             }
             for r in rows
         ],
-    }
+    })
 
 
 def _sources_by_item(conn: sqlite3.Connection, item_ids: list[str]) -> dict[str, list[dict]]:
@@ -138,7 +156,11 @@ def _sources_by_item(conn: sqlite3.Connection, item_ids: list[str]) -> dict[str,
 
 
 @router.get("/titles/{title_id}")
-def get_title(title_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def get_title(title_id: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+    return etag_json(request, title_detail(conn, title_id))
+
+
+def title_detail(conn: sqlite3.Connection, title_id: str) -> dict:
     t = conn.execute("SELECT * FROM titles WHERE id = ?", (title_id,)).fetchone()
     if t is None:
         raise HTTPException(404, "œuvre introuvable")
@@ -155,6 +177,7 @@ def get_title(title_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> di
         "overview": t["overview"],
         "tmdb_id": t["tmdb_id"],
         "poster_url": _poster(t["poster_path"]),
+        "backdrop_url": _backdrop(t["backdrop_path"]),
     }
     if t["kind"] == "movie":
         item = next((i for i in items if sources.get(i["id"])), items[0] if items else None)

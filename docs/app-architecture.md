@@ -1,6 +1,6 @@
 # Application de lecture Media Mesh — proposition d'architecture
 
-> Statut : **validée** le 2026-12-29 (décisions en fin de document). Rien n'est encore développé.
+> Statut : **validée** le 2026-12-29 (décisions en fin de document). **A0 fait** (gateway prête pour les apps, non déployée) ; A1 à venir.
 
 ## En bref
 
@@ -32,7 +32,7 @@
 | Choix de la **piste audio** et des **sous-titres** (aujourd'hui : piste audio par défaut, sous-titres seulement listés) | Indispensable pour une vraie app (VF/VO, sous-titres) |
 | Sous-titres externes (`.srt` à côté du film) servis par la gateway | Le lecteur ne voit que le fichier vidéo |
 | Images servies par la gateway (aujourd'hui : chemins TMDB) | Ne pas exposer l'IP des utilisateurs à TMDB ; cache, hors ligne |
-| Synchronisation incrémentale du catalogue (`since` / ETag) | Catalogue hors ligne sans tout retélécharger |
+| Synchronisation du catalogue sans tout retélécharger (ETag) | Catalogue hors ligne sans tout retélécharger |
 | Progression envoyée **après coup** (lecture hors ligne) | Reprise juste après un trajet en avion |
 | Contrat d'API publié et version minimale d'app | Mêmes garanties que l'agent (N-1), mais côté clients |
 
@@ -140,7 +140,7 @@ mesuré.
 
 ## 6. Hors ligne
 
-- **Catalogue** : copie locale en SQLite (Drift), mise à jour par différences (`GET /api/v1/titles?since=…`, à ajouter)
+- **Catalogue** : copie locale en SQLite (Drift), rechargée seulement quand elle a changé (ETag : `If-None-Match` → 304)
   et affiches mises en cache. Navigation complète sans réseau.
 - **Téléchargements** :
   - mode `download` existant, transfert en arrière-plan reprenable (Range) via `background_downloader` ;
@@ -197,7 +197,7 @@ app/
 
 | Jalon | Contenu | Terminé quand |
 |---|---|---|
-| **A0 — Gateway prête** | Jeton d'appareil + `/auth/app/*` + code d'appareil ; « Mes appareils » ; `/play` avec pistes et sous-titres ; sous-titres externes ; proxy d'images ; `titles?since` ; `me/progress` ; OpenAPI publiée et test de contrat app N-1 | Tests verts, déployé, le web actuel inchangé |
+| **A0 — Gateway prête** | Jeton d'appareil + `/auth/app/*` + code d'appareil ; « Mes appareils » ; `/play` avec pistes et sous-titres ; sous-titres externes ; proxy d'images ; ETag du catalogue ; `me/progress` ; OpenAPI publiée et test de contrat app N-1 | Tests verts, déployé, le web actuel inchangé |
 | **A1 — Prototype puis squelette** | Prototype des 2 moteurs (2 jours) → choix ; connexion, catalogue, fiche, lecture directe, reprise sur **Android + Windows + macOS** | Un film MKV/HEVC/AC3 de test lu **sans transcodage** sur les trois |
 | **A2 — Lecture complète** | Pistes, sous-titres, adaptation au débit (repli remux/transcodage), épisode suivant, « Continuer à regarder », bascule de source | Coupure d'un agent pendant la lecture → reprise sur l'autre source |
 | **A3 — Hors ligne** | Téléchargements, SHA-256, catalogue hors ligne, progression différée, droit de télécharger par serveur | Mode avion : lecture d'un film téléchargé, progression remontée au retour |
@@ -225,5 +225,5 @@ A0 et A1 peuvent avancer en parallèle (le prototype n'a pas besoin de la nouvel
 | Apple | **Pas de compte Apple Developer** pour l'instant : iOS reporté (jalon A4 limité à Android/Windows). L'app macOS est construite et utilisée sans notarisation : la première ouverture se fait par clic droit › Ouvrir (à documenter pour les membres) |
 | Google | Compte Google Play Developer disponible : test fermé pour le groupe |
 | TV | **Android TV oui** (navigation au focus dès A1 dans la mise en page) ; Apple TV non |
-| Visuel | Trois pistes proposées (Salle obscure, Programme, Réseau) : choix à faire avant les écrans de A1 |
+| Visuel | Organisation de la piste A (Salle obscure) préférée, à creuser avant les écrans de A1 |
 | Téléchargements hors ligne | Pas encore tranché : par défaut, réglage par serveur membre (proposé) |

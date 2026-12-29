@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agents, catalog, devices, metadata, metrics, oidc, playback, presence, stream, sync
+from . import agents, catalog, devices, images, metadata, metrics, oidc, playback, presence, stream, sync
 from .auth import hash_token, require_admin
 from .config import get_settings
 from .db import connect, init_db, now, transaction
@@ -76,6 +76,7 @@ app.include_router(stream.router)
 app.include_router(oidc.router)
 app.include_router(devices.auth_router)
 app.include_router(devices.api_router)
+app.include_router(images.router)
 app.include_router(metrics.router)
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -125,7 +126,7 @@ async def web_security(request: Request, call_next):
         stream_origin = _origin(settings.public_stream_url) or ""
         resp.headers["content-security-policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data: https://image.tmdb.org; "
+            "img-src 'self' data:; "
             f"media-src 'self' blob: {stream_origin}; connect-src 'self' {stream_origin}; "
             "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         ).replace("  ", " ")
@@ -133,9 +134,15 @@ async def web_security(request: Request, call_next):
     return resp
 
 
+# Version d'API des apps : montée seulement quand un changement casse les apps existantes. Les apps plus anciennes
+# que MIN_APP_VERSION demandent à être mises à jour (la gateway N accepte l'app N-1, comme pour les agents).
+API_VERSION = 1
+MIN_APP_VERSION = "0.1.0"
+
+
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> dict:
-    return {"status": "ok", "version": __version__}
+    return {"status": "ok", "version": __version__, "api_version": API_VERSION, "min_app_version": MIN_APP_VERSION}
 
 
 class JoinTokenIn(BaseModel):

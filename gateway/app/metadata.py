@@ -89,7 +89,8 @@ def _apply(title_id: str, kind: str, data: dict | None) -> str:
             conn.execute(
                 """
                 UPDATE titles SET tmdb_id = ?, title = COALESCE(?, title), original_title = ?,
-                    year = COALESCE(?, year), overview = ?, poster_path = ?, search_text = ?, tmdb_checked_at = ?
+                    year = COALESCE(?, year), overview = ?, poster_path = ?, backdrop_path = ?, search_text = ?,
+                    tmdb_checked_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -99,6 +100,7 @@ def _apply(title_id: str, kind: str, data: dict | None) -> str:
                     int(date[:4]) if date[:4].isdigit() else None,
                     data.get("overview") or None,
                     data.get("poster_path"),
+                    data.get("backdrop_path"),
                     search_text(name, original),
                     now(),
                     target,

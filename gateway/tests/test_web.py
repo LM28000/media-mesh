@@ -101,6 +101,7 @@ def login(c, idp, **kw):
 def test_catalog_requires_login(web):
     c, _ = web
     assert c.get("/api/v1/titles").status_code == 401
+    assert c.get("/img/w342/abcdef123.jpg").status_code == 401
 
 
 def test_login_flow_creates_user_and_session(web):

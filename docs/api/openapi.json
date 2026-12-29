@@ -1,0 +1,1961 @@
+{
+ "components": {
+  "schemas": {
+   "AppTokenIn": {
+    "properties": {
+     "code": {
+      "maxLength": 200,
+      "minLength": 10,
+      "title": "Code",
+      "type": "string"
+     },
+     "verifier": {
+      "maxLength": 128,
+      "minLength": 43,
+      "title": "Verifier",
+      "type": "string"
+     }
+    },
+    "required": [
+     "code",
+     "verifier"
+    ],
+    "title": "AppTokenIn",
+    "type": "object"
+   },
+   "ApproveIn": {
+    "properties": {
+     "user_code": {
+      "maxLength": 20,
+      "minLength": 8,
+      "title": "User Code",
+      "type": "string"
+     }
+    },
+    "required": [
+     "user_code"
+    ],
+    "title": "ApproveIn",
+    "type": "object"
+   },
+   "BatchIn": {
+    "properties": {
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/FileIn"
+      },
+      "maxItems": 1000,
+      "title": "Files",
+      "type": "array"
+     },
+     "generation": {
+      "title": "Generation",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "generation",
+     "files"
+    ],
+    "title": "BatchIn",
+    "type": "object"
+   },
+   "CommitIn": {
+    "properties": {
+     "generation": {
+      "title": "Generation",
+      "type": "integer"
+     },
+     "total_files": {
+      "minimum": 0.0,
+      "title": "Total Files",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "generation",
+     "total_files"
+    ],
+    "title": "CommitIn",
+    "type": "object"
+   },
+   "DeviceCodeIn": {
+    "properties": {
+     "device_code": {
+      "maxLength": 200,
+      "minLength": 10,
+      "title": "Device Code",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_code"
+    ],
+    "title": "DeviceCodeIn",
+    "type": "object"
+   },
+   "DeviceStartIn": {
+    "properties": {
+     "name": {
+      "default": "TV",
+      "maxLength": 100,
+      "title": "Name",
+      "type": "string"
+     },
+     "platform": {
+      "default": "androidtv",
+      "maxLength": 20,
+      "title": "Platform",
+      "type": "string"
+     }
+    },
+    "title": "DeviceStartIn",
+    "type": "object"
+   },
+   "DeviceTokenOut": {
+    "properties": {
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "expires_in": {
+      "title": "Expires In",
+      "type": "integer"
+     },
+     "token": {
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "device_id",
+     "expires_in"
+    ],
+    "title": "DeviceTokenOut",
+    "type": "object"
+   },
+   "EnrollIn": {
+    "properties": {
+     "join_token": {
+      "maxLength": 200,
+      "minLength": 8,
+      "title": "Join Token",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "join_token",
+     "name"
+    ],
+    "title": "EnrollIn",
+    "type": "object"
+   },
+   "FileIn": {
+    "properties": {
+     "bit_depth": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bit Depth"
+     },
+     "bitrate_kbps": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bitrate Kbps"
+     },
+     "container": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Container"
+     },
+     "duration_sec": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration Sec"
+     },
+     "hdr": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hdr"
+     },
+     "height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Height"
+     },
+     "mtime": {
+      "title": "Mtime",
+      "type": "integer"
+     },
+     "parsed": {
+      "$ref": "#/components/schemas/ParsedIn"
+     },
+     "quick_hash": {
+      "maxLength": 128,
+      "minLength": 8,
+      "title": "Quick Hash",
+      "type": "string"
+     },
+     "rel_path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Rel Path",
+      "type": "string"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "size_bytes": {
+      "minimum": 0.0,
+      "title": "Size Bytes",
+      "type": "integer"
+     },
+     "tracks": {
+      "items": {
+       "$ref": "#/components/schemas/TrackIn"
+      },
+      "title": "Tracks",
+      "type": "array"
+     },
+     "video_codec": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Video Codec"
+     },
+     "video_profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Video Profile"
+     },
+     "width": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Width"
+     }
+    },
+    "required": [
+     "rel_path",
+     "size_bytes",
+     "mtime",
+     "quick_hash",
+     "parsed"
+    ],
+    "title": "FileIn",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "HeartbeatIn": {
+    "properties": {
+     "active_transcodes": {
+      "default": 0,
+      "minimum": 0.0,
+      "title": "Active Transcodes",
+      "type": "integer"
+     },
+     "advertise_host": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Advertise Host"
+     },
+     "agent_version": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Version"
+     },
+     "api_port": {
+      "default": 8787,
+      "maximum": 65535.0,
+      "minimum": 1.0,
+      "title": "Api Port",
+      "type": "integer"
+     },
+     "cpu_load": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cpu Load"
+     },
+     "max_transcode_slots": {
+      "default": 1,
+      "maximum": 32.0,
+      "minimum": 0.0,
+      "title": "Max Transcode Slots",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 80,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "scan_state": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scan State"
+     }
+    },
+    "title": "HeartbeatIn",
+    "type": "object"
+   },
+   "JoinTokenIn": {
+    "properties": {
+     "label": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+     },
+     "ttl_hours": {
+      "default": 72,
+      "maximum": 720.0,
+      "minimum": 1.0,
+      "title": "Ttl Hours",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "label"
+    ],
+    "title": "JoinTokenIn",
+    "type": "object"
+   },
+   "ParsedIn": {
+    "properties": {
+     "episode": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Episode"
+     },
+     "kind": {
+      "enum": [
+       "movie",
+       "episode"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "season": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Season"
+     },
+     "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     },
+     "tmdb_id": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tmdb Id"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "maximum": 2100.0,
+        "minimum": 1870.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     }
+    },
+    "required": [
+     "kind",
+     "title"
+    ],
+    "title": "ParsedIn",
+    "type": "object"
+   },
+   "PingIn": {
+    "properties": {
+     "position_sec": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position Sec"
+     }
+    },
+    "title": "PingIn",
+    "type": "object"
+   },
+   "PlayIn": {
+    "properties": {
+     "audio": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Audio",
+      "type": "array"
+     },
+     "audio_index": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Audio Index"
+     },
+     "audio_language": {
+      "anyOf": [
+       {
+        "maxLength": 8,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Audio Language"
+     },
+     "containers": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Containers",
+      "type": "array"
+     },
+     "download": {
+      "default": false,
+      "title": "Download",
+      "type": "boolean"
+     },
+     "max_kbps": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Kbps"
+     },
+     "player": {
+      "default": "web",
+      "enum": [
+       "web",
+       "external",
+       "app"
+      ],
+      "title": "Player",
+      "type": "string"
+     },
+     "source_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
+     },
+     "video": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Video",
+      "type": "array"
+     }
+    },
+    "title": "PlayIn",
+    "type": "object"
+   },
+   "ProgressEntry": {
+    "properties": {
+     "at": {
+      "description": "Horodatage (s) de l'appareil au moment où la position a été atteinte",
+      "title": "At",
+      "type": "integer"
+     },
+     "completed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Completed"
+     },
+     "item_id": {
+      "maxLength": 64,
+      "title": "Item Id",
+      "type": "string"
+     },
+     "position_sec": {
+      "minimum": 0.0,
+      "title": "Position Sec",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "item_id",
+     "position_sec",
+     "at"
+    ],
+    "title": "ProgressEntry",
+    "type": "object"
+   },
+   "ProgressIn": {
+    "properties": {
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/ProgressEntry"
+      },
+      "maxItems": 500,
+      "title": "Entries",
+      "type": "array"
+     }
+    },
+    "required": [
+     "entries"
+    ],
+    "title": "ProgressIn",
+    "type": "object"
+   },
+   "TrackIn": {
+    "properties": {
+     "channels": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channels"
+     },
+     "codec": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Codec"
+     },
+     "external_rel_path": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Rel Path"
+     },
+     "idx": {
+      "title": "Idx",
+      "type": "integer"
+     },
+     "is_default": {
+      "default": false,
+      "title": "Is Default",
+      "type": "boolean"
+     },
+     "is_forced": {
+      "default": false,
+      "title": "Is Forced",
+      "type": "boolean"
+     },
+     "kind": {
+      "enum": [
+       "audio",
+       "subtitle"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Language"
+     }
+    },
+    "required": [
+     "kind",
+     "idx"
+    ],
+    "title": "TrackIn",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "title": "Media Mesh Gateway",
+  "version": "0.6.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/agent/v1/enroll": {
+   "post": {
+    "operationId": "enroll_agent_v1_enroll_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EnrollIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Enroll Agent V1 Enroll Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Enroll",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/agent/v1/heartbeat": {
+   "post": {
+    "operationId": "heartbeat_agent_v1_heartbeat_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HeartbeatIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Heartbeat Agent V1 Heartbeat Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Heartbeat",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/agent/v1/sync/batch": {
+   "post": {
+    "operationId": "sync_batch_agent_v1_sync_batch_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Sync Batch Agent V1 Sync Batch Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Sync Batch",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/agent/v1/sync/begin": {
+   "post": {
+    "operationId": "sync_begin_agent_v1_sync_begin_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Sync Begin Agent V1 Sync Begin Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Sync Begin",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/agent/v1/sync/commit": {
+   "post": {
+    "operationId": "sync_commit_agent_v1_sync_commit_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CommitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Sync Commit Agent V1 Sync Commit Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Sync Commit",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/api/v1/admin/join-tokens": {
+   "post": {
+    "description": "Crée un jeton d'enrôlement à usage unique, à transmettre au membre qui installe un agent.",
+    "operationId": "create_join_token_api_v1_admin_join_tokens_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JoinTokenIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Create Join Token Api V1 Admin Join Tokens Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Join Token",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/api/v1/admin/nodes": {
+   "get": {
+    "description": "Serveurs actifs avec leur identifiant et leur adresse (pour `./mesh status` et `./mesh retirer`).",
+    "operationId": "admin_list_nodes_api_v1_admin_nodes_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response Admin List Nodes Api V1 Admin Nodes Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Admin List Nodes",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/api/v1/admin/nodes/{node_id}": {
+   "delete": {
+    "description": "Retire un serveur du réseau : ses fichiers quittent le catalogue, et il ne peut plus se synchroniser.\n\nLes œuvres qui n'existaient que chez lui disparaissent (avec la progression de lecture associée).\nArrêter l'agent du membre et révoquer sa machine dans Headscale (`./mesh retirer` le fait, voir docs/exploitation.md).",
+    "operationId": "remove_node_api_v1_admin_nodes__node_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "node_id",
+      "required": true,
+      "schema": {
+       "title": "Node Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Remove Node Api V1 Admin Nodes  Node Id  Delete",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Remove Node",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/api/v1/devices/approve": {
+   "post": {
+    "description": "Valide le code affiché par une TV : elle sera connectée à ce compte.",
+    "operationId": "approve_device_api_v1_devices_approve_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApproveIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Approve Device Api V1 Devices Approve Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Approve Device",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/api/v1/items/{item_id}/play": {
+   "post": {
+    "operationId": "play_api_v1_items__item_id__play_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlayIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Play Api V1 Items  Item Id  Play Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Play",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/me": {
+   "get": {
+    "operationId": "me_api_v1_me_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Me Api V1 Me Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Me",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/me/continue": {
+   "get": {
+    "description": "Éléments commencés et non terminés, les plus récents d'abord.",
+    "operationId": "continue_watching_api_v1_me_continue_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response Continue Watching Api V1 Me Continue Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Continue Watching",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/me/devices": {
+   "get": {
+    "operationId": "my_devices_api_v1_me_devices_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response My Devices Api V1 Me Devices Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "My Devices",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/api/v1/me/devices/{device_id}": {
+   "delete": {
+    "operationId": "revoke_device_api_v1_me_devices__device_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Revoke Device",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/api/v1/me/progress": {
+   "get": {
+    "description": "Positions et « déjà vu » de l'utilisateur modifiés depuis `since` (copie locale des apps).",
+    "operationId": "pull_progress_api_v1_me_progress_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "title": "Since",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response Pull Progress Api V1 Me Progress Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Pull Progress",
+    "tags": [
+     "lecture"
+    ]
+   },
+   "post": {
+    "description": "Positions enregistrées hors ligne par une app, envoyées au retour du réseau. La plus récente gagne,\nd'où qu'elle vienne (autre appareil, navigateur) ; un horodatage dans le futur est ramené à maintenant.",
+    "operationId": "push_progress_api_v1_me_progress_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProgressIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Push Progress Api V1 Me Progress Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Push Progress",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/nodes": {
+   "get": {
+    "operationId": "list_nodes_api_v1_nodes_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response List Nodes Api V1 Nodes Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "List Nodes",
+    "tags": [
+     "catalogue"
+    ]
+   }
+  },
+  "/api/v1/sessions/{session_id}": {
+   "delete": {
+    "operationId": "end_session_api_v1_sessions__session_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "title": "Session Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "End Session",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/sessions/{session_id}/ping": {
+   "post": {
+    "description": "Signal du lecteur (toutes les 30 s) : garde la session active et enregistre la position.",
+    "operationId": "ping_api_v1_sessions__session_id__ping_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "title": "Session Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PingIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Ping Api V1 Sessions  Session Id  Ping Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Ping",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/sources/{source_id}/integrity": {
+   "get": {
+    "description": "SHA-256 du fichier, pour vérifier un téléchargement. Calculé à la demande par l'agent.",
+    "operationId": "integrity_api_v1_sources__source_id__integrity_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Integrity Api V1 Sources  Source Id  Integrity Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Integrity",
+    "tags": [
+     "lecture"
+    ]
+   }
+  },
+  "/api/v1/titles": {
+   "get": {
+    "operationId": "list_titles_api_v1_titles_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "movie",
+          "series"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "in": "query",
+      "name": "available",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Available",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Page Size",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Titles",
+    "tags": [
+     "catalogue"
+    ]
+   }
+  },
+  "/api/v1/titles/{title_id}": {
+   "get": {
+    "operationId": "get_title_api_v1_titles__title_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "title_id",
+      "required": true,
+      "schema": {
+       "title": "Title Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Title",
+    "tags": [
+     "catalogue"
+    ]
+   }
+  },
+  "/auth/app/logout": {
+   "post": {
+    "description": "Déconnexion de l'app : révoque le jeton de l'appareil qui appelle.",
+    "operationId": "app_logout_auth_app_logout_post",
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     }
+    },
+    "summary": "App Logout",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/auth/app/token": {
+   "post": {
+    "description": "Échange le code reçu par l'app (et son vérificateur PKCE) contre un jeton d'appareil.\n\nLe code est effacé dès la première tentative, réussie ou non : on valide la transaction avant de répondre.",
+    "operationId": "app_token_auth_app_token_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppTokenIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceTokenOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "App Token",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/auth/device/start": {
+   "post": {
+    "operationId": "device_start_auth_device_start_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceStartIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Device Start Auth Device Start Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Device Start",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/auth/device/token": {
+   "post": {
+    "description": "Interrogé par la TV : authorization_pending tant que personne n'a validé le code, puis le jeton.",
+    "operationId": "device_token_auth_device_token_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceCodeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceTokenOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Device Token",
+    "tags": [
+     "appareils"
+    ]
+   }
+  },
+  "/img/{size}/{name}": {
+   "get": {
+    "operationId": "image_img__size___name__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "size",
+      "required": true,
+      "schema": {
+       "title": "Size",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Image",
+    "tags": [
+     "catalogue"
+    ]
+   }
+  }
+ }
+}

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import agents, metrics, tokens
 from .config import get_settings
 from .db import connect, get_conn, now, transaction
+from .images import image_url
 from .presence import probe_node, record_probe
 from .users import current_user
 
@@ -507,7 +508,67 @@ def continue_watching(user: sqlite3.Row = Depends(current_user), conn: sqlite3.C
         {
             **{k: r[k] for k in ("item_id", "position_sec", "duration_sec", "title_id", "title", "kind", "year",
                                   "season_number", "episode_number", "episode_title")},
-            "poster_url": f"https://image.tmdb.org/t/p/w342{r['poster_path']}" if r["poster_path"] else None,
+            "poster_url": image_url("w342", r["poster_path"]),
         }
         for r in rows
     ]
+
+
+# --- Progression synchronisée (apps : lecture hors ligne, « déjà vu ») ----------------------------
+
+PROGRESS_MAX_AGE_SEC = 90 * 86400
+
+
+class ProgressEntry(BaseModel):
+    item_id: str = Field(max_length=64)
+    position_sec: int = Field(ge=0)
+    completed: bool | None = None  # None : déduit de la position (comme pour le ping)
+    at: int = Field(description="Horodatage (s) de l'appareil au moment où la position a été atteinte")
+
+
+class ProgressIn(BaseModel):
+    entries: list[ProgressEntry] = Field(max_length=500)
+
+
+@router.post("/me/progress")
+def push_progress(body: ProgressIn, user: sqlite3.Row = Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Positions enregistrées hors ligne par une app, envoyées au retour du réseau. La plus récente gagne,
+    d'où qu'elle vienne (autre appareil, navigateur) ; un horodatage dans le futur est ramené à maintenant."""
+    applied = ignored = 0
+    ts_now = now()
+    with transaction(conn):
+        for e in body.entries:
+            at = min(e.at, ts_now)
+            item = conn.execute("SELECT duration_sec FROM items WHERE id = ?", (e.item_id,)).fetchone()
+            if item is None or at < ts_now - PROGRESS_MAX_AGE_SEC:
+                ignored += 1
+                continue
+            duration = item["duration_sec"]
+            completed = e.completed if e.completed is not None else bool(duration) and e.position_sec >= duration * COMPLETED_RATIO
+            cur = conn.execute(
+                "UPDATE watch_progress SET position_sec = ?, completed = ?, updated_at = ? "
+                "WHERE user_id = ? AND item_id = ? AND updated_at < ?",
+                (e.position_sec, int(completed), at, user["id"], e.item_id, at),
+            )
+            if cur.rowcount == 0:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO watch_progress(user_id, item_id, position_sec, completed, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (user["id"], e.item_id, e.position_sec, int(completed), at),
+                )
+            if cur.rowcount:
+                applied += 1
+            else:
+                ignored += 1  # une position plus récente existe déjà
+    return {"applied": applied, "ignored": ignored}
+
+
+@router.get("/me/progress")
+def pull_progress(since: int = 0, user: sqlite3.Row = Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    """Positions et « déjà vu » de l'utilisateur modifiés depuis `since` (copie locale des apps)."""
+    rows = conn.execute(
+        "SELECT item_id, position_sec, completed, updated_at FROM watch_progress WHERE user_id = ? AND updated_at > ? "
+        "ORDER BY updated_at",
+        (user["id"], since),
+    ).fetchall()
+    return [dict(r) | {"completed": bool(r["completed"])} for r in rows]
+
