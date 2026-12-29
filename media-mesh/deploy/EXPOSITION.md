@@ -18,6 +18,10 @@ Agents des membres ──tailnet──▶ 100.64.0.1:8788 (/agent/…)       Gat
    - Signing key : un certificat RSA (le « authentik Self-signed Certificate » convient). **Pas de HS256.**
    - Scopes : `openid`, `email`, `profile` (le mapping *profile* par défaut fournit `groups`).
    - Avancé : *Include claims in id_token* **activé** (la gateway lit `groups` dans l'id_token).
+   - *Grant types* : `authorization_code` (et `refresh_token`). L'interface d'Authentik les coche par défaut ;
+     un fournisseur créé par script ou par l'API sans ce champ renvoie `invalid_request`
+     (« The request is otherwise malformed ») à chaque connexion.
+   - *Authentication flow* : le même que les autres applications (`default-authentication-flow`).
 3. *Applications → Create* : slug `media-mesh`, fournisseur `media-mesh`, URL de lancement `https://app.du-cray.eu`.
    *Policy / Group / User Bindings* : lier le groupe `media-mesh-users` (les autres ne voient même pas l'application).
 4. `OIDC_ISSUER` = `https://authentik.du-cray.eu/application/o/media-mesh/`.
