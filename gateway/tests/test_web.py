@@ -237,3 +237,11 @@ def test_offline_page_and_service_worker_are_served(web):
     r = c.get("/offline.html")
     assert r.status_code == 200 and "momentanément indisponible" in r.text and '<script src="/offline.js"' in r.text
     assert c.get("/offline.js").status_code == 200
+
+
+def test_member_kit_is_served(web):
+    """Kit membre : guide et script d'installation, servis sans session (le membre n'a pas de compte)."""
+    c, _ = web
+    assert "Ajouter ton serveur" in c.get("/rejoindre/").text
+    r = c.get("/rejoindre/installer.sh")
+    assert r.status_code == 200 and r.text.startswith("#!/usr/bin/env bash") and "mm1." in r.text

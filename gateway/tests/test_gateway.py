@@ -304,12 +304,16 @@ def test_remove_node_cleans_catalogue_and_blocks_sync(client):
         movie("films/Tears of Steel (2012)/Tears of Steel (2012).mp4", "Tears of Steel", 2012),
     ])
     assert client.get("/api/v1/titles").json()["total"] == 2
+    assert client.get("/api/v1/admin/nodes").status_code == 401
+    listed = client.get("/api/v1/admin/nodes", headers={"Authorization": "Bearer admin"}).json()
+    assert {n["name"]: n["sources"] for n in listed} == {"Agent Un": 1, "Membre": 2} and all(n["id"] for n in listed)
     assert client.delete(f"/api/v1/admin/nodes/{b.node_id}").status_code == 401
     r = client.delete(f"/api/v1/admin/nodes/{b.node_id}", headers={"Authorization": "Bearer admin"})
     assert r.status_code == 200 and r.json()["removed_sources"] == 2 and r.json()["removed_titles"] == 1
     titles = client.get("/api/v1/titles").json()["items"]
     assert [t["title"] for t in titles] == ["Sintel"] and titles[0]["total_sources"] == 1
     assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]
+    assert [n["name"] for n in client.get("/api/v1/admin/nodes", headers={"Authorization": "Bearer admin"}).json()] == ["Agent Un"]
     b.heartbeat()  # un agent retiré mais encore allumé ne réapparaît pas
     assert b.post("/agent/v1/sync/begin", {}).status_code == 403
     assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]

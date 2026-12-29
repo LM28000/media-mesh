@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 
 GW = os.environ.get("GW", "http://127.0.0.1:18788")
-COMPOSE = ["docker", "compose", "-f", os.path.join(os.path.dirname(__file__), "..", "docker-compose.dev.yml")]
+COMPOSE = ["docker", "compose", "-f", os.path.join(os.path.dirname(__file__), "..", "..", "compose.dev.yml")]
 results: list[bool] = []
 
 

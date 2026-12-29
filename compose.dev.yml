@@ -1,5 +1,5 @@
 # Environnement de développement : 1 gateway + 2 agents sur des vidéos de test synthétiques.
-#   ./testdata/generate.sh && docker compose -f docker-compose.dev.yml up -d --build
+#   ./testdata/generate.sh && docker compose -f compose.dev.yml up -d --build
 name: media-mesh-dev
 
 x-agent: &agent
@@ -22,7 +22,7 @@ services:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       MESH_DEV_USER: louis  # dev uniquement : connecté sans mot de passe
       MESH_MAX_STREAMS_PER_USER: "20"  # les scripts de test partagent le compte de dev
-      MESH_EGRESS_BUDGET_MBPS: ${MESH_EGRESS_BUDGET_MBPS:-500}  # check-jalon5 le réduit le temps du test
+      MESH_EGRESS_BUDGET_MBPS: ${MESH_EGRESS_BUDGET_MBPS:-500}  # scripts/e2e/jalon5.py le réduit le temps du test
       MESH_COOKIE_SECURE: "false"  # dev en HTTP
     volumes:
       - gateway-data:/data

@@ -1,0 +1,81 @@
+# Media Mesh — serveur hôte : la gateway (catalogue, comptes, flux) et, si tu partages aussi tes
+# propres films, l'agent local. Ne se lance pas à la main : `./mesh setup` crée le .env, `./mesh up` démarre.
+#
+# Réseau :
+#   - la gateway écoute sur l'IP du LAN (tunnel Cloudflare, reverse proxy) et sur l'IP du réseau privé
+#     (agents des membres). Jamais sur 0.0.0.0 ;
+#   - l'agent local n'est joignable que par la gateway, sur le réseau Docker du projet.
+name: media-mesh
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    image: ${MESH_IMAGE_PREFIX:-media-mesh}-gateway:${MESH_VERSION:-latest}
+    restart: unless-stopped
+    labels:
+      # Sauvegarde nocturne : un script qui découvre ce label lance la commande dans le conteneur et
+      # garde sa sortie (copie cohérente de la base). Voir docs/exploitation.md.
+      eu.du-cray.backup.cmd: python -m app.backup
+    environment:
+      MESH_DB_PATH: /data/gateway.db
+      MESH_MASTER_KEY: ${MESH_MASTER_KEY:?lance ./mesh setup}
+      MESH_ADMIN_TOKEN: ${MESH_ADMIN_TOKEN:?lance ./mesh setup}
+      MESH_BOOTSTRAP_JOIN_TOKENS: ${MESH_LOCAL_JOIN_TOKEN:?lance ./mesh setup}
+      MESH_METRICS_TOKEN: ${MESH_METRICS_TOKEN:?lance ./mesh setup}
+      MESH_PUBLIC_APP_URL: ${MESH_PUBLIC_APP_URL:?adresse publique de l'application, ex. https://app.exemple.fr}
+      MESH_PUBLIC_STREAM_URL: ${MESH_PUBLIC_STREAM_URL:?adresse publique des flux, ex. https://stream.exemple.fr}
+      OIDC_ISSUER: ${OIDC_ISSUER:?fournisseur d'identité OpenID Connect, voir docs/heberger.md}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      OIDC_USERS_GROUP: ${OIDC_USERS_GROUP:-media-mesh-users}
+      OIDC_ADMINS_GROUP: ${OIDC_ADMINS_GROUP:-media-mesh-admins}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      MESH_EGRESS_BUDGET_MBPS: ${MESH_EGRESS_BUDGET_MBPS:-500}
+      MESH_MAX_CONCURRENT_STREAMS: ${MESH_MAX_CONCURRENT_STREAMS:-30}
+      MESH_MAX_STREAMS_PER_USER: ${MESH_MAX_STREAMS_PER_USER:-2}
+      MESH_MAX_CONCURRENT_DOWNLOADS: "2"
+      MESH_DOWNLOAD_MAX_MBPS: "50"
+    volumes:
+      - gateway-data:/data
+    ports:
+      - "${MESH_LAN_IP:?IP du serveur sur le réseau local}:8788:8788"
+      - "${MESH_TAILNET_IP:?IP du serveur sur le réseau privé (tailscale ip -4)}:8788:8788"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8788/healthz')"]
+      interval: 30s
+      timeout: 3s
+    logging: *logging
+
+  agent:
+    # Activé par COMPOSE_PROFILES=agent-local dans le .env (./mesh setup le fait si tu indiques tes dossiers).
+    profiles: [agent-local]
+    build: ./agent
+    image: ${MESH_IMAGE_PREFIX:-media-mesh}-agent:${MESH_VERSION:-latest}
+    restart: unless-stopped
+    depends_on: [gateway]
+    environment:
+      MESH_GATEWAY_URLS: http://gateway:8788
+      MESH_JOIN_TOKEN: ${MESH_LOCAL_JOIN_TOKEN}
+      MESH_NODE_NAME: ${MESH_LOCAL_NODE_NAME:-Maison}
+      MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
+      MESH_MAX_TRANSCODE_SLOTS: ${MESH_MAX_TRANSCODE_SLOTS:-1}
+      MESH_MAX_REMUX_SESSIONS: "4"
+    volumes:
+      # Tes dossiers, en lecture seule. Uniquement des contenus que tu as le droit de partager
+      # avec les membres (charte : docs/specification.md §0).
+      - ${MESH_LOCAL_MOVIES_DIR:-/nonexistent}:/media/films:ro
+      - ${MESH_LOCAL_SERIES_DIR:-/nonexistent}:/media/series:ro
+      - agent-state:/state
+    tmpfs:
+      - /tmp/mesh-hls:size=4g,uid=10001
+    logging: *logging
+
+volumes:
+  gateway-data:
+  agent-state:

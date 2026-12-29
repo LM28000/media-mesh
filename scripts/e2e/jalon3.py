@@ -16,9 +16,9 @@ import time
 import urllib.error
 import urllib.request
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 GW = os.environ.get("GW", "http://127.0.0.1:18788")
-COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "docker-compose.dev.yml")]
+COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "compose.dev.yml")]
 FILES = {  # (œuvre, nœud) -> fichier d'origine
     ("Big Buck Bunny", "Agent Un"): "testdata/agent-1/films/Big Buck Bunny (2008)/Big Buck Bunny (2008).mp4",
     ("Big Buck Bunny", "Agent Deux"): "testdata/agent-2/films/Big.Buck.Bunny.2008.1080p.HEVC.mkv",

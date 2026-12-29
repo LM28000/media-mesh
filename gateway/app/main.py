@@ -156,12 +156,29 @@ def create_join_token(body: JoinTokenIn) -> dict:
     return {"join_token": token, "expires_in_hours": body.ttl_hours}
 
 
+@app.get("/api/v1/admin/nodes", dependencies=[Depends(require_admin)], tags=["admin"])
+def admin_list_nodes() -> list[dict]:
+    """Serveurs actifs avec leur identifiant et leur adresse (pour `./mesh status` et `./mesh retirer`)."""
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT n.id, n.name, n.status, n.last_heartbeat, n.agent_version, n.overlay_host, n.last_sync_at,
+                   (SELECT COUNT(*) FROM sources s WHERE s.node_id = n.id AND s.present = 1) AS sources
+            FROM nodes n WHERE n.enabled = 1 ORDER BY n.name COLLATE NOCASE
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
 @app.delete("/api/v1/admin/nodes/{node_id}", dependencies=[Depends(require_admin)], tags=["admin"])
 def remove_node(node_id: str) -> dict:
     """Retire un serveur du réseau : ses fichiers quittent le catalogue, et il ne peut plus se synchroniser.
 
     Les œuvres qui n'existaient que chez lui disparaissent (avec la progression de lecture associée).
-    Arrêter l'agent du membre et révoquer sa machine dans Headscale (voir deploy/EXPOSITION.md).
+    Arrêter l'agent du membre et révoquer sa machine dans Headscale (`./mesh retirer` le fait, voir docs/exploitation.md).
     """
     conn = connect()
     try:

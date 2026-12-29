@@ -11,9 +11,9 @@ import time
 import urllib.error
 import urllib.request
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 GW = os.environ.get("GW", "http://127.0.0.1:18788")
-COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "docker-compose.dev.yml")]
+COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "compose.dev.yml")]
 WEB = {"player": "web", "video": ["h264"], "audio": ["aac"], "containers": ["mp4"]}
 results: list[bool] = []
 

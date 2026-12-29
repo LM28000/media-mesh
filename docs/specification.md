@@ -1,7 +1,7 @@
 # Media Mesh — Spécifications V1.1 (révisée)
 
 > **Statut** : référence unique (*Single Source of Truth*) pour le développement de la V1.
-> **Note d'implémentation (Jalon 1)** : le schéma réellement utilisé est `media-mesh/gateway/app/db.py` (horodatages en secondes epoch, table `title_aliases` pour les clés de rapprochement, compteurs de génération sur `nodes`). En cas d'écart, le code fait foi.
+> **Note d'implémentation (Jalon 1)** : le schéma réellement utilisé est `gateway/app/db.py` (horodatages en secondes epoch, table `title_aliases` pour les clés de rapprochement, compteurs de génération sur `nodes`). En cas d'écart, le code fait foi.
 > **Révision 1.1** : issue d'une revue critique de la V1.0 confrontée au serveur réel. Les changements par rapport à la V1.0 sont listés en §11.
 
 ---
@@ -398,35 +398,7 @@ Choix V1 : **une seule gateway, mais remplaçable en quelques minutes**. On ne d
 - Interface web : une page sans framework, avec **hls.js** pour la lecture.
 - Supervision : `/metrics` au format Prometheus (flux actifs, débit réservé, transcodages, serveurs en ligne), journaux JSON collectés par Alloy vers Loki.
 
-```text
-media-mesh/
-├── docker-compose.dev.yml      # gateway + 2 agents + dossiers de test
-├── docker-compose.prod.yml     # gateway + agent local (serveur de Louis)
-├── gateway/
-│   ├── Dockerfile
-│   ├── pyproject.toml
-│   └── app/
-│       ├── main.py             # assemblage FastAPI
-│       ├── db.py               # schéma et migrations
-│       ├── auth.py             # OIDC, sessions, jetons de flux, HMAC agents
-│       ├── catalog.py          # titres, séries, recherche
-│       ├── metadata.py         # client TMDB
-│       ├── sync.py             # sync/begin|batch|commit, heartbeat, présence
-│       ├── playback.py         # choix de la source et du mode, admission, sessions
-│       └── proxy.py            # proxy Range et HLS
-├── agent/
-│   ├── Dockerfile
-│   └── app/
-│       ├── main.py             # API interne
-│       ├── scanner.py          # parcours des dossiers, analyse des noms, ffprobe, quick_hash
-│       ├── index.py            # index local source_id → chemin
-│       ├── files.py            # service des fichiers avec Range
-│       ├── hls.py              # sessions ffmpeg remux et transcodage
-│       └── client.py           # heartbeat et sync vers la gateway
-├── web/
-│   └── index.html
-└── testdata/                   # scripts de téléchargement de contenus libres (Blender, domaine public)
-```
+Organisation réelle du dépôt : [`developpement.md`](developpement.md#organisation-du-dépôt).
 
 ---
 
@@ -439,7 +411,7 @@ media-mesh/
 | **2** ✅ | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. *Ajouté : la gateway retrouve ses agents seule après une coupure, et reconstruit son catalogue après la perte de sa base (`scripts/check-jalon2.py`).* |
 | **3** ✅ | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
 | **4** ✅ | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
-| **5** ✅ | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. *Vérifié en dev (`scripts/check-jalon5.py`, interface web testée dans Chrome), puis en production le 2026-12-29 : connexion Authentik (compte local ou Plex), règle WAF sur `app.`, `stream.` via NPM, cible Prometheus et tableau Grafana. Reprise automatique du lecteur (5 min) et sauvegarde nocturne de la base (Kopia) en place : [`media-mesh/deploy/EXPOSITION.md`](media-mesh/deploy/EXPOSITION.md).* |
+| **5** ✅ | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. *Vérifié en dev (`scripts/check-jalon5.py`, interface web testée dans Chrome), puis en production le 2026-12-29 : connexion Authentik (compte local ou Plex), règle WAF sur `app.`, `stream.` via NPM, cible Prometheus et tableau Grafana. Reprise automatique du lecteur (5 min) et sauvegarde nocturne de la base (Kopia) en place : [`notre-installation.md`](notre-installation.md).* |
 | **6** ✅ | **Règles d'accès et premier serveur externe** | Politique Headscale appliquée (le serveur du membre ne peut joindre que `gateway:8788`, à vérifier avec `nc`) ; son contenu apparaît dans le catalogue et se lit à distance. *Politique appliquée le 2026-12-29 (serveur maison non tagué, désigné par son IP ; le LAN annoncé par le routeur de sous-réseau reste réservé aux appareils de l'admin). Connexion par compte Plex préparée dans Authentik (source désactivée en attendant le jeton Plex). Validé le 2026-12-29 avec un membre simulé (conteneur Tailscale tagué + agent) : seul `100.64.0.1:8788` joignable, LAN bloqué même en forçant la route ; contenu au catalogue de production et lu via `app.`/`stream.` (direct + avance rapide) ; retrait propre du membre (`DELETE /api/v1/admin/nodes/{id}`). Corrigé au passage : derrière le routeur de sous-réseau, la gateway voyait l'IP Docker au lieu de celle du membre → l'agent déclare son IP du réseau privé (`MESH_ADVERTISE_HOST`, acceptée seulement dans 100.64.0.0/10) et la sonde exige une preuve d'identité signée (`/internal/v1/whoami`).* |
 
 ---

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Rejoindre Media Mesh</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span>Media Mesh</span></a>
+  </header>
+  <main id="view" class="doc">
+    <h1>Ajouter ton serveur au réseau</h1>
+    <p>Media Mesh réunit dans un seul catalogue les films et séries de plusieurs serveurs personnels.
+      Tes fichiers restent chez toi : ton serveur les diffuse seulement quand un membre les regarde.</p>
+
+    <h2>Ce qu'il te faut</h2>
+    <ul>
+      <li>Un serveur ou un PC sous <strong>Linux</strong>, allumé en permanence, avec <strong>Docker</strong> installé.</li>
+      <li>Le <strong>message d'invitation</strong> envoyé par l'administrateur du réseau (un code qui commence par <code>mm1.</code>, valable 72 h).</li>
+      <li>Les dossiers de tes films et de tes séries.</li>
+    </ul>
+
+    <h2>Installation (5 minutes)</h2>
+    <ol>
+      <li>Sur ton serveur, colle les deux commandes du message d'invitation :
+        <pre>curl -fsSL https://…/rejoindre/installer.sh -o rejoindre.sh
+sudo bash rejoindre.sh mm1.…</pre></li>
+      <li>Indique le dossier de tes films, puis celui de tes séries. Ils sont montés <strong>en lecture seule</strong> :
+        Media Mesh ne peut ni modifier ni supprimer tes fichiers.</li>
+      <li>Si le réseau passe par Tailscale et qu'il n'est pas installé, le script propose de l'installer.</li>
+      <li>Au bout de quelques secondes : « ✅ … fait partie du réseau ». Tes titres arrivent dans le catalogue au fil de l'analyse.</li>
+    </ol>
+
+    <h2>Ce que tu acceptes en rejoignant</h2>
+    <p>Tu restes <strong>responsable de ce que tu partages</strong>. N'indique que des dossiers dont tu as le droit de
+      partager le contenu avec les membres : créations personnelles, œuvres libres de droits ou sous licence ouverte,
+      contenus dont tu détiens les droits de diffusion.</p>
+
+    <h2>Sécurité</h2>
+    <ul>
+      <li>Ton serveur rejoint un réseau privé où il ne peut joindre <strong>que</strong> la gateway du groupe, et seule la gateway peut le joindre.</li>
+      <li>Chaque requête de la gateway est signée ; l'agent ne fait rien d'autre que lister et lire les dossiers indiqués.</li>
+    </ul>
+
+    <h2>Au quotidien</h2>
+    <pre>sudo bash rejoindre.sh --mettre-a-jour     # nouvelle version de l'agent
+sudo bash rejoindre.sh --desinstaller      # tout retirer (tes fichiers ne sont pas touchés)
+cd /opt/media-mesh &amp;&amp; docker compose logs agent   # en cas de souci</pre>
+
+    <h2>Déjà sur Tailscale ?</h2>
+    <p>Si ta machine est déjà connectée à un autre réseau Tailscale, le script s'arrête sans rien changer.
+      Si ton serveur est sur le même réseau local que la gateway, demande une invitation « réseau local » à l'administrateur.
+      Sinon, voyez ensemble comment la connecter (une machine ne rejoint qu'un réseau Tailscale à la fois).</p>
+  </main>
+</body>
+</html>

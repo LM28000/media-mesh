@@ -17,10 +17,10 @@ import time
 import urllib.error
 import urllib.request
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 GW = os.environ.get("GW", "http://127.0.0.1:18788")
 PROD = "http://127.0.0.1:18789"
-COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "docker-compose.dev.yml")]
+COMPOSE = ["docker", "compose", "-f", os.path.join(ROOT, "compose.dev.yml")]
 PROD_NAME = "media-mesh-dev-j5-prodlike"
 METRICS_TOKEN = "j5-metrics-token-0123456789"
 WEB = {"player": "web", "video": ["h264", "hevc"], "audio": ["aac", "ac3"], "containers": ["mp4"]}

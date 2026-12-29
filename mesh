@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# Media Mesh — commande d'administration du serveur hôte. À lancer sur ce serveur, dans ce dossier.
+#
+#   ./mesh configurer            crée ou complète le fichier .env (secrets générés, questions sinon)
+#   ./mesh demarrer              démarre ou met à jour la gateway (et ton agent local s'il est activé)
+#   ./mesh etat                  état de la gateway et des serveurs du réseau
+#   ./mesh inviter "Nom"         prépare l'arrivée d'un membre : affiche le message à lui envoyer
+#   ./mesh inviter "Nom" --local même chose pour un serveur du même réseau local (sans réseau privé)
+#   ./mesh retirer "Nom"         retire un serveur : ses fichiers quittent le catalogue
+#   ./mesh sauvegarder [fichier] copie cohérente de la base (comptes, progression, serveurs)
+#   ./mesh restaurer <fichier>   remet une sauvegarde en place (arrête la gateway quelques secondes)
+#   ./mesh journaux [agent]      derniers journaux de la gateway (ou de l'agent local)
+#
+# Prérequis : Docker avec « docker compose », curl, python3.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+ENV_FILE=.env
+COMPOSE=(docker compose)
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '✅ %s\n' "$*"; }
+warn() { printf '⚠️  %s\n' "$*" >&2; }
+die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+
+# --- .env ---------------------------------------------------------------------------------------
+
+env_get() { [[ -f $ENV_FILE ]] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 || true; }
+env_set() {  # remplace ou ajoute KEY=VALUE sans jamais afficher la valeur
+  local k="$1" v="$2" tmp
+  tmp=$(mktemp)
+  if [[ -f $ENV_FILE ]]; then grep -v "^$k=" "$ENV_FILE" > "$tmp" || true; fi
+  printf '%s=%s\n' "$k" "$v" >> "$tmp"
+  cat "$tmp" > "$ENV_FILE"; rm -f "$tmp"
+}
+secret() { openssl rand -hex "$1" 2>/dev/null || python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
+ask() {  # ask KEY "question" [défaut] : ne pose la question que si la clé est vide
+  local k="$1" q="$2" d="${3:-}" cur v
+  cur=$(env_get "$k")
+  [[ -n $cur ]] && return 0
+  if [[ -n $d ]]; then read -r -p "$q [$d] : " v </dev/tty || true; v="${v:-$d}"; else read -r -p "$q : " v </dev/tty || true; fi
+  env_set "$k" "$v"
+}
+ask_secret() {
+  local k="$1" q="$2" v
+  [[ -n $(env_get "$k") ]] && return 0
+  read -r -s -p "$q (saisie masquée) : " v </dev/tty || true; echo
+  env_set "$k" "$v"
+}
+need_env() {
+  [[ -f deploy/.env && ! -f $ENV_FILE ]] && { mv deploy/.env "$ENV_FILE"; say "→ deploy/.env déplacé vers .env (nouvel emplacement)."; }
+  [[ -f $ENV_FILE ]] || die "pas de fichier .env : lance d'abord ./mesh configurer"
+  chmod 600 "$ENV_FILE"
+}
+
+detect_lan_ip()     { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1; }
+detect_tailnet_ip() { tailscale ip -4 2>/dev/null | head -1 || ip -4 addr show tailscale0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
+
+gateway_url() { echo "http://$(env_get MESH_LAN_IP):8788"; }
+admin_api() {  # admin_api MÉTHODE CHEMIN [JSON]
+  local auth="Authorization: Bearer $(env_get MESH_ADMIN_TOKEN)"
+  if [[ $# -ge 3 ]]; then curl -fsS -X "$1" -H "$auth" -H 'content-type: application/json' -d "$3" "$(gateway_url)$2"
+  else curl -fsS -X "$1" -H "$auth" "$(gateway_url)$2"; fi
+}
+
+# --- Commandes ------------------------------------------------------------------------------------
+
+cmd_configurer() {
+  [[ -f deploy/.env && ! -f $ENV_FILE ]] && { mv deploy/.env "$ENV_FILE"; say "→ deploy/.env déplacé vers .env."; }
+  touch "$ENV_FILE"; chmod 600 "$ENV_FILE"
+  say "Configuration de Media Mesh (.env). Les valeurs déjà présentes sont gardées."
+  say
+  for k in MESH_ADMIN_TOKEN MESH_LOCAL_JOIN_TOKEN MESH_METRICS_TOKEN; do [[ -n $(env_get $k) ]] || env_set $k "$(secret 24)"; done
+  [[ -n $(env_get MESH_MASTER_KEY) ]] || env_set MESH_MASTER_KEY "$(secret 32)"
+  say "Secrets générés (clé maître, jetons). Garde une copie du .env dans ton gestionnaire de mots de passe :"
+  say "sans la clé maître, une sauvegarde ne suffit pas à tout restaurer."
+  say
+  say "1/4 — Adresses publiques (voir docs/heberger.md §2)"
+  ask MESH_PUBLIC_APP_URL "Adresse de l'application" "https://app.$(hostname -d 2>/dev/null || echo exemple.fr)"
+  ask MESH_PUBLIC_STREAM_URL "Adresse des flux vidéo" "$(env_get MESH_PUBLIC_APP_URL | sed 's#//app\.#//stream.#')"
+  say "2/4 — Connexion des utilisateurs, fournisseur OpenID Connect (docs/heberger.md §3)"
+  ask OIDC_ISSUER "Issuer (ex. https://auth.exemple.fr/application/o/media-mesh/)"
+  ask OIDC_CLIENT_ID "Client ID"
+  ask_secret OIDC_CLIENT_SECRET "Client secret"
+  ask TMDB_API_KEY "Clé TMDB pour les affiches et résumés (Entrée pour passer)" "-"
+  [[ $(env_get TMDB_API_KEY) == "-" ]] && env_set TMDB_API_KEY ""
+  say "3/4 — Réseau"
+  ask MESH_LAN_IP "IP de ce serveur sur le réseau local" "$(detect_lan_ip)"
+  ask MESH_TAILNET_IP "IP de ce serveur sur le réseau privé Tailscale/Headscale" "$(detect_tailnet_ip)"
+  ask MESH_HEADSCALE_URL "Adresse de ton serveur Headscale, pour les invitations (Entrée si Tailscale)" "-"
+  [[ $(env_get MESH_HEADSCALE_URL) == "-" ]] && env_set MESH_HEADSCALE_URL ""
+  ask MESH_MEMBER_IMAGE "Image de l'agent pour les membres" "ghcr.io/lm28000/media-mesh-agent:latest"
+  say "4/4 — Tes propres films et séries (facultatif)"
+  if [[ -z $(env_get COMPOSE_PROFILES) && -z $(env_get MESH_LOCAL_MOVIES_DIR) ]]; then
+    local share
+    read -r -p "Partager aussi des films et séries de CE serveur ? [o/N] : " share </dev/tty || true
+    if [[ $share =~ ^[oOyY] ]]; then
+      ask MESH_LOCAL_NODE_NAME "Nom affiché pour ce serveur" "Maison"
+      ask MESH_LOCAL_MOVIES_DIR "Dossier des films"
+      ask MESH_LOCAL_SERIES_DIR "Dossier des séries"
+      env_set COMPOSE_PROFILES agent-local
+      say "Rappel (charte) : seuls des contenus que tu as le droit de partager avec les membres."
+    fi
+  elif [[ -n $(env_get MESH_LOCAL_MOVIES_DIR) && -z $(env_get COMPOSE_PROFILES) ]]; then
+    env_set COMPOSE_PROFILES agent-local
+  fi
+  say
+  ok "Configuration enregistrée dans .env. Étape suivante : ./mesh demarrer"
+}
+
+cmd_demarrer() {
+  need_env
+  for d in MESH_LOCAL_MOVIES_DIR MESH_LOCAL_SERIES_DIR; do
+    local p; p=$(env_get $d)
+    [[ -z $p || -d $p ]] || die "$d=$p : dossier introuvable"
+  done
+  say "→ Construction et démarrage"
+  local build=(); [[ -d gateway && -d agent ]] && build=(--build)
+  "${COMPOSE[@]}" up -d "${build[@]}" --remove-orphans 2>&1 | grep -E "Started|Running|Recreated|Error|error" || true
+  for _ in $(seq 1 30); do curl -fs -o /dev/null "$(gateway_url)/healthz" && break; sleep 1; done
+  curl -fs -o /dev/null "$(gateway_url)/healthz" || die "la gateway ne répond pas : ./mesh journaux"
+  ok "gateway en ligne sur $(gateway_url) et $(env_get MESH_PUBLIC_APP_URL)"
+  if "${COMPOSE[@]}" ps --services --status running 2>/dev/null | grep -qx agent; then
+    say "   agent local actif ; état des serveurs dans 20 s…"; sleep 20; cmd_etat
+  fi
+}
+
+cmd_etat() {
+  need_env
+  if curl -fs -o /dev/null "$(gateway_url)/healthz"; then ok "gateway : en ligne ($(curl -fs "$(gateway_url)/healthz" | python3 -c 'import json,sys; print("version", json.load(sys.stdin).get("version","?"))'))"
+  else die "gateway : ne répond pas sur $(gateway_url) (./mesh journaux)"; fi
+  NODES_JSON=$(admin_api GET /api/v1/admin/nodes) python3 - <<'PY'
+import json, os, time
+nodes = json.loads(os.environ["NODES_JSON"])
+label = {"online": "🟢 en ligne", "degraded": "🟠 dégradé", "offline": "🔴 hors ligne"}
+
+def ago(t):
+    if not t:
+        return "jamais"
+    s = int(time.time() - t)
+    return f"il y a {s} s" if s < 120 else f"il y a {s // 60} min" if s < 7200 else f"il y a {s // 3600} h"
+
+if not nodes:
+    print('Aucun serveur pour l\'instant : ./mesh inviter "Nom"')
+for n in nodes:
+    state = label.get(n["status"], n["status"])
+    print(f"  {state:14} {n['name']:20} {n['sources']:>6} fichiers   dernier signal {ago(n['last_heartbeat'])}   agent {n['agent_version'] or '?'}")
+PY
+}
+
+cmd_inviter() {
+  need_env
+  local name="${1:-}" mode="${2:-}"
+  [[ -n $name ]] || die "usage : ./mesh inviter \"Nom du membre\" [--local]"
+  curl -fs -o /dev/null "$(gateway_url)/healthz" || die "la gateway doit être démarrée (./mesh demarrer)"
+  local join; join=$(admin_api POST /api/v1/admin/join-tokens "$(python3 -c 'import json,sys; print(json.dumps({"label": sys.argv[1], "ttl_hours": 72}))' "$name")" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["join_token"])')
+  local login="" authkey="" gw
+  if [[ $mode == "--local" ]]; then
+    gw="http://$(env_get MESH_LAN_IP):8788"
+  else
+    gw="http://$(env_get MESH_TAILNET_IP):8788"
+    login=$(env_get MESH_HEADSCALE_URL)
+    if [[ -n $login ]] && docker ps --format '{{.Names}}' | grep -qx "${MESH_HEADSCALE_CONTAINER:-headscale}"; then
+      local hs="${MESH_HEADSCALE_CONTAINER:-headscale}" user uid
+      user="membre-$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
+      docker exec "$hs" headscale users create "$user" >/dev/null 2>&1 || true
+      uid=$(docker exec "$hs" headscale users list -o json | python3 -c 'import json,sys; u=[x["id"] for x in json.load(sys.stdin) if x["name"]==sys.argv[1]]; print(u[0] if u else "")' "$user")
+      [[ -n $uid ]] || die "utilisateur Headscale $user introuvable"
+      authkey=$(docker exec "$hs" headscale preauthkeys create --user "$uid" --tags tag:mesh-agent --expiration 72h -o json \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
+    else
+      warn "Headscale non trouvé : crée toi-même une clé d'accès au réseau privé, taguée tag:mesh-agent, et transmets-la avec le code."
+    fi
+  fi
+  local code
+  code="mm1.$(printf 'GATEWAY=%s\nJOIN_TOKEN=%s\nNODE_NAME=%s\nLOGIN_SERVER=%s\nAUTHKEY=%s\nIMAGE=%s\n' \
+    "$gw" "$join" "$name" "$login" "$authkey" "$(env_get MESH_MEMBER_IMAGE)" | base64 | tr -d '\n')"
+  local app; app=$(env_get MESH_PUBLIC_APP_URL)
+  say
+  say "Message à envoyer à $name, par un canal privé (le code est personnel, valable 72 h, utilisable une fois) :"
+  say "────────────────────────────────────────────────────────────────────────────────"
+  say "Pour ajouter ton serveur au réseau Media Mesh (Linux avec Docker), lance ces 2 commandes :"
+  say
+  say "  curl -fsSL $app/rejoindre/installer.sh -o rejoindre.sh"
+  say "  sudo bash rejoindre.sh $code"
+  say
+  say "Le script te demandera où sont tes films et tes séries. Guide : $app/rejoindre/"
+  say "────────────────────────────────────────────────────────────────────────────────"
+  say "Ensuite : ./mesh etat — son serveur apparaît en ligne quelques secondes après l'installation."
+}
+
+cmd_retirer() {
+  need_env
+  local name="${1:-}"; [[ -n $name ]] || die "usage : ./mesh retirer \"Nom du serveur\""
+  local id; id=$(admin_api GET /api/v1/admin/nodes | python3 -c 'import json,sys; m=[n["id"] for n in json.load(sys.stdin) if n["name"].lower()==sys.argv[1].lower() or n["id"]==sys.argv[1]]; print(m[0] if len(m)==1 else "")' "$name")
+  [[ -n $id ]] || die "serveur « $name » introuvable (./mesh etat donne la liste)"
+  local yes; read -r -p "Retirer « $name » ? Ses fichiers quittent le catalogue, il ne pourra plus se synchroniser. [o/N] : " yes </dev/tty || true
+  [[ $yes =~ ^[oOyY] ]] || { say "Annulé."; return 0; }
+  admin_api DELETE "/api/v1/admin/nodes/$id" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("✅ retiré :", r["removed_sources"], "fichiers,", r["removed_titles"], "titres en moins")'
+  say "Pense aussi à retirer sa machine du réseau privé (docker exec headscale headscale nodes list / delete)."
+}
+
+cmd_sauvegarder() {
+  need_env
+  local out="${1:-media-mesh-gateway_$(date +%F_%H%M).sqlite.gz}"
+  docker exec media-mesh-gateway-1 python -m app.backup | gzip > "$out.part" && gzip -t "$out.part" && mv "$out.part" "$out" \
+    || { rm -f "$out.part"; die "sauvegarde impossible"; }
+  chmod 600 "$out"
+  ok "sauvegarde : $out ($(du -h "$out" | cut -f1)) — contient des données personnelles, à garder en lieu sûr"
+}
+
+cmd_restaurer() {
+  need_env
+  local file="${1:-}"; [[ -f $file ]] || die "usage : ./mesh restaurer <fichier .sqlite.gz>"
+  gzip -t "$file" || die "$file n'est pas une sauvegarde valide"
+  local yes; read -r -p "Remplacer la base actuelle par $file ? (une copie de l'actuelle est faite avant) [o/N] : " yes </dev/tty || true
+  [[ $yes =~ ^[oOyY] ]] || { say "Annulé."; return 0; }
+  cmd_sauvegarder "avant-restauration_$(date +%F_%H%M).sqlite.gz"
+  local tmp; tmp=$(mktemp -d)
+  gunzip -c "$file" > "$tmp/gateway.db"
+  "${COMPOSE[@]}" stop gateway >/dev/null
+  docker run --rm --user 0 --entrypoint sh -v media-mesh_gateway-data:/data -v "$tmp/gateway.db:/restore.db:ro" \
+    "$(docker inspect media-mesh-gateway-1 --format '{{.Config.Image}}')" \
+    -c 'rm -f /data/gateway.db-wal /data/gateway.db-shm && cp /restore.db /data/gateway.db && chown 10001:999 /data/gateway.db'
+  rm -rf "$tmp"
+  "${COMPOSE[@]}" start gateway >/dev/null
+  for _ in $(seq 1 30); do curl -fs -o /dev/null "$(gateway_url)/healthz" && break; sleep 1; done
+  ok "base restaurée ; ./mesh etat pour vérifier"
+}
+
+cmd_journaux() {
+  local svc="${1:-gateway}"
+  "${COMPOSE[@]}" logs --tail 100 "$svc"
+}
+
+case "${1:-aide}" in
+  configurer)  shift; cmd_configurer "$@" ;;
+  demarrer|mettre-a-jour) shift; cmd_demarrer "$@" ;;
+  etat)        shift; cmd_etat "$@" ;;
+  inviter)     shift; cmd_inviter "$@" ;;
+  retirer)     shift; cmd_retirer "$@" ;;
+  sauvegarder) shift; cmd_sauvegarder "$@" ;;
+  restaurer)   shift; cmd_restaurer "$@" ;;
+  journaux)    shift; cmd_journaux "$@" ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
