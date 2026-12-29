@@ -19,7 +19,8 @@ echo "→ Version : $(git log --oneline -1 2>/dev/null || echo inconnue)"
 echo "→ Copie vers $SERVER:$REMOTE_DIR"
 rsync -az --delete \
   --exclude .git --exclude .github --exclude __pycache__ --exclude .pytest_cache \
-  --exclude /.env --exclude /deploy/.env --exclude /deploy/backup --exclude /testdata/agent-\* \
+  --exclude /.env --exclude '/.env.*' --exclude /deploy/.env --exclude '/deploy/.env.*' --exclude /deploy/backup \
+  --exclude '/testdata/agent-*' \
   --exclude '*.sqlite.gz' \
   ./ "$SERVER:$REMOTE_DIR/"
 
