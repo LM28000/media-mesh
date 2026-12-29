@@ -67,6 +67,7 @@ class FileIn(BaseModel):
     size_bytes: int = Field(ge=0)
     mtime: int
     quick_hash: str = Field(min_length=8, max_length=128)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     container: str | None = None
     video_codec: str | None = None
     video_profile: str | None = None
@@ -205,13 +206,13 @@ def upsert_file(conn: sqlite3.Connection, node_id: str, generation: int, f: File
     sid = library.source_id(node_id, f.rel_path)
     conn.execute(
         """
-        INSERT INTO sources(id, item_id, node_id, rel_path, size_bytes, mtime, quick_hash, container, video_codec,
+        INSERT INTO sources(id, item_id, node_id, rel_path, size_bytes, mtime, quick_hash, sha256, container, video_codec,
                             video_profile, bit_depth, width, height, hdr, bitrate_kbps, duration_sec, present, last_seen_gen)
-        VALUES (:id, :item_id, :node_id, :rel_path, :size_bytes, :mtime, :quick_hash, :container, :video_codec,
+        VALUES (:id, :item_id, :node_id, :rel_path, :size_bytes, :mtime, :quick_hash, :sha256, :container, :video_codec,
                 :video_profile, :bit_depth, :width, :height, :hdr, :bitrate_kbps, :duration_sec, 1, :gen)
         ON CONFLICT(node_id, rel_path) DO UPDATE SET
             item_id = excluded.item_id, size_bytes = excluded.size_bytes, mtime = excluded.mtime,
-            sha256 = CASE WHEN sources.quick_hash = excluded.quick_hash THEN sources.sha256 END,
+            sha256 = COALESCE(excluded.sha256, CASE WHEN sources.quick_hash = excluded.quick_hash THEN sources.sha256 END),
             quick_hash = excluded.quick_hash, container = excluded.container, video_codec = excluded.video_codec,
             video_profile = excluded.video_profile, bit_depth = excluded.bit_depth, width = excluded.width,
             height = excluded.height, hdr = excluded.hdr, bitrate_kbps = excluded.bitrate_kbps,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sqlite3
 
 import httpx
@@ -108,6 +109,24 @@ def _apply(title_id: str, kind: str, data: dict | None) -> str:
         conn.close()
 
 
+GENERIC_EPISODE_RE = re.compile(r"^(é|e)pisode\s*\d+$", re.IGNORECASE)
+
+
+async def _season_episode_names(
+    client: httpx.AsyncClient, tmdb_id: int, season: int, language: str | None
+) -> dict[int, str | None]:
+    params = {"language": language} if language else None
+    r = await client.get(f"/tv/{tmdb_id}/season/{season}", params=params)
+    if r.status_code == 404:
+        return {}
+    r.raise_for_status()
+    out: dict[int, str | None] = {}
+    for e in r.json().get("episodes", []):
+        name = (e.get("name") or "").strip()
+        out[e["episode_number"]] = None if not name or GENERIC_EPISODE_RE.match(name) else name
+    return out
+
+
 async def _fill_episode_titles(client: httpx.AsyncClient, title_id: str) -> None:
     def _read() -> tuple[int | None, list[int]]:
         conn = connect()
@@ -129,11 +148,12 @@ async def _fill_episode_titles(client: httpx.AsyncClient, title_id: str) -> None
     if tmdb_id is None:
         return
     for season in seasons:
-        r = await client.get(f"/tv/{tmdb_id}/season/{season}")
-        if r.status_code == 404:
-            continue
-        r.raise_for_status()
-        episodes = [(e.get("name"), e["episode_number"]) for e in r.json().get("episodes", []) if e.get("name")]
+        names = await _season_episode_names(client, tmdb_id, season, None)
+        if any(name is None for name in names.values()):
+            # Titres absents dans la langue demandée (TMDB renvoie « Épisode 3 ») : repli sur l'anglais.
+            fallback = await _season_episode_names(client, tmdb_id, season, "en-US")
+            names = {n: names.get(n) or fallback.get(n) for n in names.keys() | fallback.keys()}
+        episodes = [(name, number) for number, name in names.items() if name]
 
         def _write(eps: list = episodes, season_number: int = season) -> None:
             conn = connect()

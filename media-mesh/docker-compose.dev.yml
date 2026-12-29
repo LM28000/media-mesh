@@ -18,6 +18,7 @@ services:
       MESH_BOOTSTRAP_JOIN_TOKENS: dev-join-token-1,dev-join-token-2
       MESH_OFFLINE_AFTER_SEC: "45"
       TMDB_API_KEY: ${TMDB_API_KEY:-}
+      MESH_DEV_USER: louis  # compte unique en attendant l'OIDC (Jalon 5)
     volumes:
       - gateway-data:/data
     ports:

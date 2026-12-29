@@ -284,3 +284,10 @@ def test_migration_from_v1(tmp_path):
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert conn.execute("SELECT name, probe_failures FROM nodes").fetchone() == ("Ancien", 0)
     conn.close()
+
+
+def test_source_id_matches_agent():
+    # Même valeur que agent/tests/test_parse.py.
+    from app.library import source_id
+
+    assert source_id("n1", "films/a.mkv") == "f31d74fc-d34b-59b6-aa1f-1fd9f2ce490c"

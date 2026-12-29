@@ -370,6 +370,7 @@ Choix V1 : **une seule gateway, mais remplaçable en quelques minutes**. On ne d
 
 ### 7.2 Authentification
 
+- *(Jalons 3 et 4 : compte de développement unique `MESH_DEV_USER`, remplacé par l'OIDC au Jalon 5.)*
 - **Utilisateurs** : OIDC Authentik, avec un groupe `media-mesh-users`. Le compte local est créé à la première connexion. Session par cookie `HttpOnly`.
 - **Agents** : l'administrateur crée un **jeton d'enrôlement** à usage unique (`POST /api/v1/admin/join-tokens`), que le membre place dans la configuration de son agent (`MESH_JOIN_TOKEN`). Au premier démarrage, l'agent appelle `POST /agent/v1/enroll` et reçoit `node_id` + secret, qu'il conserve. Le secret est **dérivé de la clé maître** de la gateway : la gateway ne stocke aucun secret, et une gateway reconstruite avec la même clé reconnaît les agents existants. Toutes les requêtes dans les deux sens sont signées par HMAC sur `méthode + chemin + horodatage` (tolérance de 60 s).
 - **L'agent écoute uniquement sur son IP du réseau privé**, jamais sur `0.0.0.0`.
@@ -435,7 +436,7 @@ media-mesh/
 | **0** | **Cadrage** | ✅ Débit mesuré (760/940 Mb/s) ; ✅ domaine `du-cray.eu` ; ✅ redirection de port possible ; ⬜ emplacement du reverse proxy confirmé ; ⬜ clé TMDB obtenue. |
 | **1** ✅ | **Infrastructure de dev, catalogue films et séries** | `docker compose -f docker-compose.dev.yml up` → 2 agents `online` ; `GET /api/v1/titles` liste les films **et** une série avec ses épisodes, identifiés dans TMDB ; un même film présent sur les 2 agents (deux fichiers différents) n'apparaît **qu'une fois**, avec 2 sources. |
 | **2** ✅ | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. *Ajouté : la gateway retrouve ses agents seule après une coupure, et reconstruit son catalogue après la perte de sa base (`scripts/check-jalon2.py`).* |
-| **3** | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
+| **3** ✅ | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
 | **4** | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
 | **5** | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. |
 | **6** | **Règles d'accès et premier serveur externe** | Politique Headscale appliquée (le serveur du membre ne peut joindre que `gateway:8788`, à vérifier avec `nc`) ; son contenu apparaît dans le catalogue et se lit à distance. |

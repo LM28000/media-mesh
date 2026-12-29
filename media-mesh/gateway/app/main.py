@@ -4,25 +4,42 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from . import catalog, metadata, presence, sync
+from . import agents, catalog, metadata, playback, presence, stream, sync
 from .auth import hash_token, require_admin
 from .db import connect, init_db, now
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+class MaskStreamTokens(logging.Filter):
+    """Les jetons de lecture sont dans le chemin des URL : on les masque dans les journaux d'accès."""
+
+    PATTERN = re.compile(r"/s/[^/\s]+/")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self.PATTERN.sub("/s/***/", a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(MaskStreamTokens())
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     sync.bootstrap_join_tokens()
+    agents.start()
     tasks = [
         asyncio.create_task(presence.presence_loop()),
         asyncio.create_task(presence.probe_loop()),
@@ -31,11 +48,14 @@ async def lifespan(app: FastAPI):
     yield
     for t in tasks:
         t.cancel()
+    await agents.stop()
 
 
 app = FastAPI(title="Media Mesh Gateway", version=__version__, lifespan=lifespan)
 app.include_router(sync.router)
 app.include_router(catalog.router)
+app.include_router(playback.router)
+app.include_router(stream.router)
 
 
 @app.get("/healthz", include_in_schema=False)

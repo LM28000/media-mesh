@@ -16,6 +16,8 @@ class Settings:
     offline_after_sec: int
     tmdb_api_key: str | None
     tmdb_language: str
+    dev_user: str | None
+    public_stream_url: str | None
 
 
 @lru_cache
@@ -32,4 +34,8 @@ def get_settings() -> Settings:
         offline_after_sec=int(os.environ.get("MESH_OFFLINE_AFTER_SEC", "45")),
         tmdb_api_key=os.environ.get("TMDB_API_KEY") or None,
         tmdb_language=os.environ.get("TMDB_LANGUAGE", "fr-FR"),
+        # Compte de développement utilisé tant que l'authentification OIDC (Jalon 5) n'existe pas.
+        dev_user=os.environ.get("MESH_DEV_USER") or None,
+        # Base des URL de flux (https://stream.du-cray.eu en production). Par défaut : l'URL de la requête.
+        public_stream_url=(os.environ.get("MESH_PUBLIC_STREAM_URL") or "").rstrip("/") or None,
     )

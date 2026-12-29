@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 
-from .client import GatewayClient, GatewayError, GatewayUnavailable
+from .client import GatewayClient, GatewayError, GatewayUnavailable, signature
 from .config import Settings, get_settings
 from .scanner import ScanAborted, scan
+from .sources import sha256_file
 from .state import State
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 SYNC_BATCH_SIZE = 500
 MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
@@ -32,6 +37,8 @@ class Agent:
         self.resync = asyncio.Event()
         self.scan_state = "starting"
         self.syncing = False
+        self.hash_jobs: dict[str, asyncio.Task] = {}
+        self.hash_lock = asyncio.Semaphore(1)  # un seul calcul à la fois : ne pas saturer les disques
 
     # --- Enrôlement -----------------------------------------------------------------------
 
@@ -117,7 +124,9 @@ class Agent:
             self.resync.clear()
             try:
                 self.scan_state = "scanning"
-                records = await asyncio.to_thread(scan, self.cfg.libraries, self.state, self.cfg.probe_workers)
+                records = await asyncio.to_thread(
+                    scan, self.cfg.libraries, self.state, self.client.node_id, self.cfg.probe_workers
+                )
                 self.scan_state = "syncing"
                 await self.sync(records)
                 self.scan_state = "idle"
@@ -135,6 +144,33 @@ class Agent:
                 wait = 300
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.resync.wait(), timeout=wait)
+
+    # --- SHA-256 à la demande --------------------------------------------------------------
+
+    def sha256_status(self, source_id: str) -> dict:
+        row = self.state.by_source_id(source_id)
+        if row is None:
+            raise HTTPException(404, "source inconnue")
+        if row["sha256"]:
+            return {"status": "done", "sha256": row["sha256"]}
+        job = self.hash_jobs.get(source_id)
+        if job is None or job.done():
+            self.hash_jobs[source_id] = asyncio.create_task(self._hash(source_id))
+        return {"status": "pending"}
+
+    async def _hash(self, source_id: str) -> None:
+        async with self.hash_lock:
+            row = self.state.by_source_id(source_id)
+            if row is None or row["sha256"]:
+                return
+            started = time.monotonic()
+            try:
+                digest = await asyncio.to_thread(sha256_file, row["abs_path"])
+            except OSError as exc:
+                log.warning("SHA-256 impossible pour %s : %s", row["rel_path"], exc)
+                return
+            if self.state.set_sha256(source_id, row["size_bytes"], row["mtime"], digest):
+                log.info("SHA-256 calculé pour %s en %.1fs", row["rel_path"], time.monotonic() - started)
 
     async def run(self) -> None:
         await self.ensure_enrolled()
@@ -159,6 +195,58 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Media Mesh Agent", version=__version__, lifespan=lifespan)
+
+
+MEDIA_TYPES = {"mp4": "video/mp4", "mkv": "video/x-matroska", "webm": "video/webm", "mov": "video/quicktime",
+               "avi": "video/x-msvideo", "mpegts": "video/mp2t", "mpeg": "video/mpeg", "asf": "video/x-ms-wmv"}
+
+
+async def require_gateway(request: Request) -> None:
+    """Seule la gateway (qui connaît le secret de ce nœud) peut appeler l'API interne."""
+    agent: Agent = request.app.state.agent
+    secret = agent.client.node_secret
+    ts_raw, sig = request.headers.get("x-mesh-ts"), request.headers.get("x-mesh-signature")
+    if not (secret and ts_raw and sig):
+        raise HTTPException(401, "signature gateway manquante")
+    try:
+        ts = int(ts_raw)
+    except ValueError:
+        raise HTTPException(401, "horodatage invalide") from None
+    if abs(time.time() - ts) > 60:
+        raise HTTPException(401, "horodatage hors tolérance")
+    expected = signature(secret, request.method, request.url.path, ts, await request.body())
+    if not hmac.compare_digest(expected, sig):
+        raise HTTPException(401, "signature gateway invalide")
+
+
+def _library_roots() -> list[Path]:
+    return [Path(lib.path).resolve() for lib in get_settings().libraries]
+
+
+@app.api_route("/internal/v1/sources/{source_id}/file", methods=["GET", "HEAD"], dependencies=[Depends(require_gateway)])
+async def serve_file(source_id: str):
+    agent: Agent = app.state.agent
+    row = agent.state.by_source_id(source_id)
+    if row is None:
+        raise HTTPException(404, "source inconnue")
+    path = Path(row["abs_path"]).resolve()
+    # Défense en profondeur : ne jamais servir un fichier hors des bibliothèques déclarées.
+    if not any(path.is_relative_to(root) for root in _library_roots()):
+        raise HTTPException(403, "chemin hors bibliothèque")
+    try:
+        st = path.stat()
+    except OSError:
+        raise HTTPException(404, "fichier disparu depuis le dernier scan") from None
+    if st.st_size != row["size_bytes"] or int(st.st_mtime) != row["mtime"]:
+        agent.resync.set()
+        raise HTTPException(409, "fichier modifié depuis le dernier scan, resynchronisation lancée")
+    container = json.loads(row["summary"]).get("container")
+    return FileResponse(path, media_type=MEDIA_TYPES.get(container, "application/octet-stream"), stat_result=st)
+
+
+@app.post("/internal/v1/sources/{source_id}/sha256", dependencies=[Depends(require_gateway)])
+async def request_sha256(source_id: str) -> dict:
+    return app.state.agent.sha256_status(source_id)
 
 
 @app.get("/internal/v1/health")

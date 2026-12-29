@@ -66,3 +66,10 @@ def test_subtitle_language():
     assert subtitle_language("Sintel (2010)", "Sintel (2010).fr.srt") == ("fr", False)
     assert subtitle_language("Sintel (2010)", "Sintel (2010).en.forced.srt") == ("en", True)
     assert subtitle_language("Sintel (2010)", "Sintel (2010).srt") == (None, False)
+
+
+def test_source_id_matches_gateway():
+    # Même valeur que gateway/tests : l'agent et la gateway doivent calculer le même identifiant.
+    from app.sources import source_id
+
+    assert source_id("n1", "films/a.mkv") == "f31d74fc-d34b-59b6-aa1f-1fd9f2ce490c"

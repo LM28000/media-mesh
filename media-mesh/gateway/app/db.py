@@ -9,13 +9,20 @@ from contextlib import contextmanager
 
 from .config import get_settings
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Migrations appliquées dans l'ordre au-dessus du schéma de base (version 1).
 MIGRATIONS: dict[int, str] = {
     2: """
     ALTER TABLE nodes ADD COLUMN probe_failures INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE nodes ADD COLUMN last_probe_at INTEGER;
+    """,
+    3: """
+    ALTER TABLE playback_sessions ADD COLUMN player TEXT NOT NULL DEFAULT 'web';
+    ALTER TABLE playback_sessions ADD COLUMN item_id TEXT;
+    -- Titres d'épisodes génériques (« Épisode 3 ») récupérés avant le repli sur l'anglais : à refaire.
+    UPDATE items SET episode_title = NULL WHERE episode_title LIKE 'Épisode %' OR episode_title LIKE 'Episode %';
+    UPDATE titles SET tmdb_checked_at = NULL WHERE kind = 'series' AND tmdb_id IS NOT NULL;
     """,
 }
 

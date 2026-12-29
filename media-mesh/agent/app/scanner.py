@@ -19,6 +19,7 @@ from .parse import (
     tmdb_id_from_nfo,
 )
 from .probe import ProbeError, ffprobe, quick_hash, summarize
+from .sources import source_id
 from .state import State
 
 log = logging.getLogger("mesh.scanner")
@@ -68,7 +69,7 @@ def _probe_one(task: dict) -> dict | None:
         return None
 
 
-def scan(libraries: tuple[Library, ...], state: State, probe_workers: int = 4) -> list[dict]:
+def scan(libraries: tuple[Library, ...], state: State, node_id: str, probe_workers: int = 4) -> list[dict]:
     """Scan complet. Renvoie les enregistrements prêts à envoyer à la gateway et met à jour l'index local."""
     roots = {lib.label: _check_root(lib) for lib in libraries}
     ready: list[dict] = []
@@ -117,6 +118,7 @@ def scan(libraries: tuple[Library, ...], state: State, probe_workers: int = 4) -
                     )
                 task = {
                     "rel_path": rel_path,
+                    "source_id": source_id(node_id, rel_path),
                     "abs_path": str(abs_path),
                     "size_bytes": st.st_size,
                     "mtime": int(st.st_mtime),
@@ -125,7 +127,14 @@ def scan(libraries: tuple[Library, ...], state: State, probe_workers: int = 4) -
                 }
                 cached = state.cached_file(rel_path)
                 if cached and cached["size_bytes"] == st.st_size and cached["mtime"] == int(st.st_mtime):
-                    ready.append({**task, "summary": json.loads(cached["summary"]), "quick_hash": cached["quick_hash"]})
+                    ready.append(
+                        {
+                            **task,
+                            "summary": json.loads(cached["summary"]),
+                            "quick_hash": cached["quick_hash"],
+                            "sha256": cached["sha256"],
+                        }
+                    )
                     reused += 1
                 else:
                     to_probe.append(task)
@@ -147,6 +156,7 @@ def to_gateway_record(r: dict) -> dict:
         "size_bytes": r["size_bytes"],
         "mtime": r["mtime"],
         "quick_hash": r["quick_hash"],
+        "sha256": r.get("sha256"),
         **summary,
         "tracks": tracks,
         "parsed": r["parsed"].as_dict(),

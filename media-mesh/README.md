@@ -9,6 +9,8 @@ Spécification : [`../SPEC-media-mesh-v1.1.md`](../SPEC-media-mesh-v1.1.md).
 ./testdata/generate.sh                                  # vidéos de test synthétiques (ffmpeg requis)
 docker compose -f docker-compose.dev.yml up -d --build
 ./scripts/check-jalon1.sh                               # critères du Jalon 1
+./scripts/check-jalon2.py                               # pannes : agent, gateway, perte de la base
+./scripts/check-jalon3.py                               # lecture directe, Range, reprise, SHA-256
 curl -s 127.0.0.1:18788/api/v1/titles | python3 -m json.tool
 ```
 
@@ -22,13 +24,17 @@ cd gateway && uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --wit
 cd agent   && uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --with httpx --with pytest python -m pytest -q
 ```
 
-## API (Jalon 1)
+## API
 
 | Endpoint | Rôle |
 |---|---|
 | `GET /api/v1/titles?q=&kind=movie\|series&available=true` | Catalogue paginé |
 | `GET /api/v1/titles/{id}` | Fiche : sources (films) ou saisons/épisodes (séries) |
 | `GET /api/v1/nodes` | État des serveurs |
+| `POST /api/v1/items/{id}/play` | Choix de la source et du mode ; renvoie `direct_url` / `download_url` signées |
+| `POST /api/v1/sessions/{id}/ping` · `DELETE /api/v1/sessions/{id}` | Position de lecture et renouvellement du jeton · fin de session |
+| `GET /api/v1/sources/{id}/integrity` | SHA-256 du fichier (calculé à la demande par l'agent) |
+| `GET\|HEAD /s/{jeton}/file[?dl=1]` | Flux relayé vers l'agent, `Range` transmis tel quel |
 | `POST /api/v1/admin/join-tokens` | Jeton d'enrôlement d'un nouveau serveur (Bearer admin) |
 | `POST /agent/v1/{enroll,heartbeat,sync/begin,sync/batch,sync/commit}` | Agents (signature HMAC) |
 
