@@ -9,7 +9,7 @@
 #   ./mesh retirer "Nom"         retire un serveur : ses fichiers quittent le catalogue
 #   ./mesh sauvegarder [fichier] copie cohérente de la base (comptes, progression, serveurs)
 #   ./mesh restaurer <fichier>   remet une sauvegarde en place (arrête la gateway quelques secondes)
-#   ./mesh journaux [agent]      derniers journaux de la gateway (ou de l'agent local)
+#   ./mesh journaux [service]    derniers journaux de la gateway (ou : agent, tailscale)
 #
 # Prérequis : Docker avec « docker compose », curl, python3.
 set -euo pipefail
@@ -36,6 +36,7 @@ env_set() {  # remplace ou ajoute KEY=VALUE sans jamais afficher la valeur
   printf '%s=%s\n' "$k" "$v" >> "$tmp"
   cat "$tmp" > "$ENV_FILE"; rm -f "$tmp"
 }
+env_del() { [[ -f $ENV_FILE ]] || return 0; local tmp; tmp=$(mktemp); grep -v "^$1=" "$ENV_FILE" > "$tmp" || true; cat "$tmp" > "$ENV_FILE"; rm -f "$tmp"; }
 secret() { openssl rand -hex "$1" 2>/dev/null || python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
 ask() {  # ask KEY "question" [défaut] : ne pose la question que si la clé est vide
   local k="$1" q="$2" d="${3:-}" cur v
@@ -57,7 +58,42 @@ need_env() {
 }
 
 detect_lan_ip()     { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1; }
-detect_tailnet_ip() { tailscale ip -4 2>/dev/null | head -1 || ip -4 addr show tailscale0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
+
+# --- Tailscale de la gateway (service « tailscale » du compose) -----------------------------------
+HS="${MESH_HEADSCALE_CONTAINER:-headscale}"
+project()   { local p; p=$(env_get COMPOSE_PROJECT_NAME); echo "${p:-media-mesh}"; }
+ts_ip()     { "${COMPOSE[@]}" exec -T tailscale tailscale ip -4 2>/dev/null | head -1 | tr -d '\r' || true; }
+ts_state()  { docker volume inspect "$(project)_tailscale-state" >/dev/null 2>&1; }
+local_headscale() { [[ -n $(env_get MESH_HEADSCALE_URL) ]] && grep -qx "$HS" < <(docker ps --format '{{.Names}}'); }
+headscale_user_id() {  # crée l'utilisateur Headscale s'il manque, affiche son id
+  docker exec "$HS" headscale users create "$1" >/dev/null 2>&1 || true
+  docker exec "$HS" headscale users list -o json | python3 -c 'import json,sys; u=[x["id"] for x in json.load(sys.stdin) if x["name"]==sys.argv[1]]; print(u[0] if u else "")' "$1"
+}
+
+ts_prepare() {  # avant le démarrage : arguments de connexion, et clé d'accès si la gateway n'a encore jamais été connectée
+  [[ -c /dev/net/tun ]] || die "/dev/net/tun absent : le Tailscale de la gateway en a besoin (docs/heberger.md §1)"
+  local login; login=$(env_get MESH_HEADSCALE_URL)
+  env_set MESH_TS_EXTRA_ARGS "${login:+--login-server=$login}"
+  ts_state && return 0
+  if local_headscale; then
+    local uid key; uid=$(headscale_user_id media-mesh-gateway)
+    [[ -n $uid ]] || die "utilisateur Headscale media-mesh-gateway introuvable"
+    key=$(docker exec "$HS" headscale preauthkeys create --user "$uid" --tags tag:mesh-gateway --expiration 1h -o json \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])') || die "clé Headscale impossible à créer (tag:mesh-gateway dans la politique ?)"
+    env_set MESH_TS_AUTHKEY "$key"
+    say "→ Clé d'accès au réseau privé créée pour la gateway (tag:mesh-gateway, usage unique, 1 h)"
+  elif [[ -z $(env_get MESH_TS_AUTHKEY) ]]; then
+    die "crée une clé d'accès au réseau privé taguée tag:mesh-gateway (usage unique) et mets-la dans .env : MESH_TS_AUTHKEY=…"
+  fi
+}
+
+ts_wait() {  # après le démarrage : la gateway est-elle sur le réseau privé ?
+  local ip=""
+  for _ in $(seq 1 45); do ip=$(ts_ip); [[ -n $ip ]] && break; sleep 2; done
+  [[ -n $ip ]] || die "le Tailscale de la gateway ne se connecte pas : ./mesh journaux tailscale (clé expirée ? docker volume rm $(project)_tailscale-state, puis ./mesh demarrer)"
+  env_del MESH_TS_AUTHKEY   # consommée : l'identité est dans le volume tailscale-state
+  ok "réseau privé : la gateway est joignable par les membres sur $ip:8788"
+}
 
 gateway_url() { echo "http://$(env_get MESH_LAN_IP):8788"; }
 admin_api() {  # admin_api MÉTHODE CHEMIN [JSON]
@@ -89,9 +125,12 @@ cmd_configurer() {
   [[ $(env_get TMDB_API_KEY) == "-" ]] && env_set TMDB_API_KEY ""
   say "3/4 — Réseau"
   ask MESH_LAN_IP "IP de ce serveur sur le réseau local" "$(detect_lan_ip)"
-  ask MESH_TAILNET_IP "IP de ce serveur sur le réseau privé Tailscale/Headscale" "$(detect_tailnet_ip)"
-  ask MESH_HEADSCALE_URL "Adresse de ton serveur Headscale, pour les invitations (Entrée si Tailscale)" "-"
+  env_del MESH_TAILNET_IP   # avant 0.7 : la gateway utilisait le Tailscale du serveur
+  ask MESH_HEADSCALE_URL "Adresse de ton serveur Headscale (la gateway et les membres s'y connectent ; Entrée si Tailscale)" "-"
   [[ $(env_get MESH_HEADSCALE_URL) == "-" ]] && env_set MESH_HEADSCALE_URL ""
+  if [[ -z $(env_get MESH_HEADSCALE_URL) ]] && ! ts_state; then
+    ask_secret MESH_TS_AUTHKEY "Clé d'accès Tailscale pour la gateway, taguée tag:mesh-gateway"
+  fi
   ask MESH_MEMBER_IMAGE "Image de l'agent pour les membres" "ghcr.io/lm28000/media-mesh-agent:stable"
   say "4/4 — Tes propres films et séries (facultatif)"
   if [[ -z $(env_get COMPOSE_PROFILES) && -z $(env_get MESH_LOCAL_MOVIES_DIR) ]]; then
@@ -117,12 +156,15 @@ cmd_demarrer() {
     local p; p=$(env_get $d)
     [[ -z $p || -d $p ]] || die "$d=$p : dossier introuvable"
   done
+  env_del MESH_TAILNET_IP   # avant 0.7 : la gateway utilisait le Tailscale du serveur
+  ts_prepare
   say "→ Construction et démarrage"
   local build=(); [[ -d gateway && -d agent ]] && build=(--build)
   "${COMPOSE[@]}" up -d "${build[@]}" --remove-orphans 2>&1 | grep -E "Started|Running|Recreated|Error|error" || true
   for _ in $(seq 1 30); do curl -fs -o /dev/null "$(gateway_url)/healthz" && break; sleep 1; done
   curl -fs -o /dev/null "$(gateway_url)/healthz" || die "la gateway ne répond pas : ./mesh journaux"
   ok "gateway en ligne sur $(gateway_url) et $(env_get MESH_PUBLIC_APP_URL)"
+  ts_wait
   if grep -qx agent < <("${COMPOSE[@]}" ps --services --status running 2>/dev/null); then
     say "   agent local actif ; état des serveurs dans 20 s…"; sleep 20; cmd_etat
   fi
@@ -134,6 +176,9 @@ cmd_etat() {
   health=$(curl -fs "$(gateway_url)/healthz") || die "gateway : ne répond pas sur $(gateway_url) (./mesh journaux)"
   local gw_version; gw_version=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' <<<"$health")
   ok "gateway : en ligne (version $gw_version)"
+  local tip; tip=$(ts_ip)
+  if [[ -n $tip ]]; then ok "réseau privé : $tip:8788 (Tailscale de la gateway)"
+  else warn "réseau privé : le Tailscale de la gateway n'est pas connecté : les membres ne la joignent plus (./mesh demarrer le relance ; ./mesh journaux tailscale)"; fi
   GW_VERSION="$gw_version" NODES_JSON=$(admin_api GET /api/v1/admin/nodes) python3 - <<'PY'
 import json, os, re, time
 nodes = json.loads(os.environ["NODES_JSON"])
@@ -191,15 +236,16 @@ cmd_inviter() {
   if [[ $mode == "--local" ]]; then
     gw="http://$(env_get MESH_LAN_IP):8788"
   else
-    gw="http://$(env_get MESH_TAILNET_IP):8788"
+    local tip; tip=$(ts_ip)
+    [[ -n $tip ]] || die "le Tailscale de la gateway n'est pas connecté : ./mesh journaux tailscale"
+    gw="http://$tip:8788"
     login=$(env_get MESH_HEADSCALE_URL)
-    if [[ -n $login ]] && grep -qx "${MESH_HEADSCALE_CONTAINER:-headscale}" < <(docker ps --format '{{.Names}}'); then
-      local hs="${MESH_HEADSCALE_CONTAINER:-headscale}" user uid
+    if local_headscale; then
+      local user uid
       user="membre-$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
-      docker exec "$hs" headscale users create "$user" >/dev/null 2>&1 || true
-      uid=$(docker exec "$hs" headscale users list -o json | python3 -c 'import json,sys; u=[x["id"] for x in json.load(sys.stdin) if x["name"]==sys.argv[1]]; print(u[0] if u else "")' "$user")
+      uid=$(headscale_user_id "$user")
       [[ -n $uid ]] || die "utilisateur Headscale $user introuvable"
-      authkey=$(docker exec "$hs" headscale preauthkeys create --user "$uid" --tags tag:mesh-agent --expiration 72h -o json \
+      authkey=$(docker exec "$HS" headscale preauthkeys create --user "$uid" --tags tag:mesh-agent --expiration 72h -o json \
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
     else
       warn "Headscale non trouvé : crée toi-même une clé d'accès au réseau privé, taguée tag:mesh-agent, et transmets-la avec le code."
@@ -275,6 +321,7 @@ cmd_restaurer() {
     -c 'rm -f /data/gateway.db-wal /data/gateway.db-shm && cp /restore.db /data/gateway.db && chown 10001:999 /data/gateway.db'
   rm -rf "$tmp"
   "${COMPOSE[@]}" start gateway >/dev/null
+  "${COMPOSE[@]}" up -d tailscale >/dev/null 2>&1   # il tourne dans la pile réseau de la gateway : le relancer avec elle
   for _ in $(seq 1 30); do curl -fs -o /dev/null "$(gateway_url)/healthz" && break; sleep 1; done
   ok "base restaurée ; ./mesh etat pour vérifier"
 }

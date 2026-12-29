@@ -14,7 +14,7 @@ Serveurs des membres ◀──réseau privé Tailscale/Headscale──▶ gatewa
 
 | Quoi | Pourquoi | Exemple |
 |---|---|---|
-| Un serveur Linux avec Docker, `curl`, `python3`, `openssl` | fait tourner la gateway | Debian 12+, 2 cœurs, 1 Go de RAM suffisent pour la gateway |
+| Un serveur Linux avec Docker, `curl`, `python3`, `openssl`, et `/dev/net/tun` | fait tourner la gateway et son Tailscale | Debian 12+, 2 cœurs, 1 Go de RAM suffisent pour la gateway |
 | Un réseau privé Tailscale ou **Headscale** | relie les serveurs des membres à la gateway | Headscale auto-hébergé |
 | Un fournisseur d'identité **OpenID Connect** | connexion des utilisateurs | Authentik, Keycloak… |
 | Un nom de domaine et deux sous-domaines HTTPS | `app.` (interface) et `stream.` (vidéo) | via Cloudflare |
@@ -22,14 +22,24 @@ Serveurs des membres ◀──réseau privé Tailscale/Headscale──▶ gatewa
 
 ## 1. Réseau privé
 
-1. La gateway rejoint le réseau privé (`tailscale up …`) ; noter son IP : `tailscale ip -4`.
-2. Appliquer une politique d'accès : un serveur membre (tag `tag:mesh-agent`) ne joint **que** `gateway:8788`, et
-   seule la gateway joint les agents sur `8787`. Modèle : [`../deploy/headscale-acl.hujson`](../deploy/headscale-acl.hujson)
-   (adapter l'IP de la gateway et le groupe d'admins), puis `headscale policy set -f …`.
-3. Vérifier depuis un membre : `nc -zv <IP gateway> 8788` réussit, `nc -zv <IP gateway> 22` échoue.
+La gateway a **son propre Tailscale**, dans un conteneur (service `tailscale` du compose) : le Tailscale du serveur,
+s'il y en a un, n'est pas utilisé et peut rester sur ton réseau personnel.
 
-`./mesh inviter` crée lui-même les clés d'accès si Headscale tourne sur le même serveur (conteneur `headscale`).
-Avec Tailscale (service hébergé), créer la clé dans la console (taguée `tag:mesh-agent`, usage unique).
+1. Appliquer la politique d'accès **avant** le premier démarrage : la gateway (tag `tag:mesh-gateway`) joint les
+   agents sur `8787`, un serveur membre (tag `tag:mesh-agent`) ne joint **que** la gateway sur `8788`.
+   Modèle : [`../deploy/headscale-acl.hujson`](../deploy/headscale-acl.hujson) (adapter le groupe d'admins et le LAN),
+   puis `headscale policy set -f …`.
+2. `./mesh demarrer` connecte la gateway : si Headscale tourne sur le même serveur (conteneur `headscale`), il crée
+   lui-même la clé taguée `tag:mesh-gateway` (usage unique, 1 h). Avec Tailscale (service hébergé), créer cette clé
+   dans la console et la donner à `./mesh configurer`.
+3. `./mesh etat` affiche l'IP de la gateway sur le réseau privé. Vérifier depuis un membre :
+   `nc -zv <IP gateway> 8788` réussit, tout autre port échoue.
+
+`./mesh inviter` crée lui-même les clés des membres si Headscale tourne ici. Avec Tailscale (service hébergé),
+créer la clé dans la console (taguée `tag:mesh-agent`, usage unique).
+
+Le volume `<projet>_tailscale-state` porte l'identité de la gateway sur le réseau privé, donc son IP, que chaque
+membre a dans son `.env` : le perdre oblige à réinviter les membres.
 
 ## 2. Adresses publiques
 

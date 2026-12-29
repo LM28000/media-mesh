@@ -10,6 +10,8 @@ import time
 
 import httpx
 
+from . import netwatch
+
 log = logging.getLogger("mesh.client")
 
 
@@ -34,7 +36,8 @@ class GatewayClient:
         self.preferred = 0
         self.node_id: str | None = None
         self.node_secret: str | None = None
-        self.http = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=5))
+        # Pas de requête vers une gateway du réseau privé tant que le Tailscale de l'agent n'est pas connecté.
+        self.http = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=5), event_hooks={"request": [netwatch.guard]})
 
     def set_credentials(self, node_id: str, node_secret: str) -> None:
         self.node_id, self.node_secret = node_id, node_secret

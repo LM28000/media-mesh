@@ -24,8 +24,8 @@ Sans mise à jour automatique : ajoute `--sans-maj-auto`.
 Le script :
 1. vérifie Docker ;
 2. demande le dossier de tes films, puis de tes séries (montés **en lecture seule**) ;
-3. connecte l'agent au réseau privé du groupe : il propose d'installer Tailscale s'il manque ; si ta machine est
-   **déjà** sur un autre réseau Tailscale, il n'y touche pas et donne à l'agent son propre Tailscale, dans un conteneur ;
+3. connecte l'agent au réseau privé du groupe avec **son propre Tailscale, dans un conteneur** : rien n'est installé
+   sur ta machine, et son éventuel Tailscale n'est pas touché ;
 4. installe l'agent dans `/opt/media-mesh` et le démarre ;
 5. installe la mise à jour automatique (ci-dessous).
 
@@ -65,9 +65,11 @@ il installe la minuterie.
 
 - **Même réseau local que la gateway** (deux serveurs dans la même maison) : l'administrateur génère une
   invitation `--local` ; pas de réseau privé à installer.
-- **Machine déjà connectée à un autre réseau Tailscale** (le tien, celui du travail…) : rien à faire de spécial.
-  Le Tailscale de ta machine n'est pas modifié ; l'agent rejoint le réseau du groupe avec un Tailscale séparé, dans un
-  conteneur, et partage sa pile réseau : il n'ouvre aucun port sur ta machine et n'est joignable que par la gateway.
+- **Tailscale sur ta machine** (le tien, celui du travail…), aujourd'hui ou plus tard : aucun conflit. L'agent a son
+  propre Tailscale, dans un conteneur qui partage la pile réseau de l'agent : seul ce conteneur rejoint le réseau du
+  groupe, il n'ouvre aucun port sur ta machine, et l'agent n'est joignable que par la gateway. Tant que ce Tailscale
+  n'est pas connecté, l'agent n'envoie rien vers le réseau privé (sinon une adresse 100.64.x.y pourrait désigner une
+  machine de *ton* réseau). S'il redémarre, il se reconnecte seul.
   Si `/dev/net/tun` est absent (certains conteneurs LXC, NAS), ce Tailscale tourne en « espace utilisateur ».
   La mise à jour (automatique ou non) met aussi ce Tailscale à jour ; `--desinstaller` supprime les deux conteneurs.
 - **NAS (Synology, Unraid…) ou Mac** : pas de script ; l'administrateur te donne les réglages pour lancer

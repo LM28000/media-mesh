@@ -20,11 +20,11 @@
 #   5. installe la minuterie de mise à jour automatique (sauf --sans-maj-auto).
 # Seule la gateway du groupe peut parler à l'agent, et chacune de ses requêtes est signée.
 #
-# Réseau privé, trois cas :
-#   - machine sans Tailscale : Tailscale est installé sur la machine et rejoint le réseau du groupe ;
-#   - machine DÉJÀ connectée à un autre réseau Tailscale : on n'y touche pas. Un Tailscale séparé tourne dans
-#     un conteneur, et l'agent partage sa pile réseau (joignable seulement par le réseau privé du groupe) ;
-#   - invitation « réseau local » (même réseau que la gateway) : pas de réseau privé.
+# Réseau privé : l'agent a TOUJOURS son propre Tailscale, dans un conteneur, et partage sa pile réseau. Le système
+# de ta machine n'est pas touché (rien à installer, pas de « tailscale up ») : tu restes libre d'y mettre ton propre
+# Tailscale, aujourd'hui ou plus tard, sur le réseau de ton choix. Seul ce conteneur rejoint le réseau du groupe,
+# et l'agent n'ouvre aucun port sur ta machine. Invitation « réseau local » (même réseau que la gateway) : pas de
+# réseau privé, l'agent écoute sur l'IP locale de la machine.
 set -euo pipefail
 
 DIR="${MESH_DIR:-/opt/media-mesh}"
@@ -41,7 +41,7 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 1
 [[ $(uname -s) == Linux ]] || die "ce script est prévu pour Linux (pour un NAS ou un Mac, voir le guide)"
 command -v docker >/dev/null || die "Docker n'est pas installé : https://docs.docker.com/engine/install/"
 docker compose version >/dev/null 2>&1 || die "il manque « docker compose » (paquet docker-compose-plugin)"
-# Root : nécessaire pour /opt et pour le Tailscale de la machine ; pas pour une installation ailleurs en mode conteneur.
+# Root : nécessaire pour /opt et pour la minuterie systemd ; pas pour une installation dans un dossier à toi.
 [[ $(id -u) == 0 || -w $(dirname "$DIR") ]] || need_root
 
 CODE="" MOVIES="" SERIES="" ACTION="" AUTO=0 MAJ_AUTO=""
@@ -176,7 +176,7 @@ do_update() {
   # Garde l'image précédente sous une étiquette, pour pouvoir y revenir (et qu'un nettoyage ne l'efface pas).
   [[ -n ${old[agent]} ]] && docker tag "${old[agent]}" media-mesh-agent:precedente
   [[ -n ${old[tailscale]:-} ]] && docker tag "${old[tailscale]}" media-mesh-tailscale:precedente
-  # En mode conteneur, l'agent partage la pile réseau du conteneur Tailscale : on recrée les deux ensemble.
+  # En mode conteneur, le Tailscale tourne dans la pile réseau de l'agent : on recrée les deux ensemble.
   if docker compose up -d --force-recreate >/dev/null 2>>"$DIR/maj.log" && wait_connected; then
     log "OK : $(docker compose logs agent 2>&1 | grep -o 'connecté à la gateway (agent [^)]*)' | tail -1)"
     rm -f "$DIR/.maj-refusee"
@@ -220,7 +220,6 @@ case "$ACTION" in
     ok "agent supprimé$([[ $mode == conteneur ]] && echo " (et son conteneur Tailscale)"), tes fichiers ne sont pas touchés."
     case "$mode" in
       conteneur) say "   Préviens l'administrateur : ./mesh retirer \"$node\" (retire aussi la machine du réseau privé)." ;;
-      hote)      say "   Pour quitter aussi le réseau privé : sudo tailscale logout ; l'administrateur fait ./mesh retirer \"$node\"." ;;
       *)         say "   L'administrateur peut retirer ton serveur avec ./mesh retirer \"$node\"." ;;
     esac
     exit 0 ;;
@@ -256,40 +255,24 @@ mkdir -p "$DIR/vide"
 
 # --- Réseau : choix du mode ------------------------------------------------------------------------
 GW_HOST=$(printf '%s' "$GATEWAY" | sed -E 's#^https?://([^/:]+).*#\1#')
-HOST_TS_IP=$(command -v tailscale >/dev/null && tailscale ip -4 2>/dev/null | head -1 || true)
 if [[ -z $AUTHKEY ]]; then
   NET_MODE=local
-elif [[ -n $HOST_TS_IP ]]; then
-  NET_MODE=conteneur
-  say "Cette machine est déjà sur un réseau Tailscale ($HOST_TS_IP) : on n'y touche pas, l'agent aura son propre Tailscale, dans un conteneur."
 else
-  NET_MODE=hote
+  NET_MODE=conteneur
+  if command -v tailscale >/dev/null && [[ -n $(tailscale ip -4 2>/dev/null | head -1 || true) ]]; then
+    say "Le Tailscale de cette machine n'est pas touché : l'agent a le sien, dans un conteneur."
+  fi
 fi
 TS_USERSPACE=false
 if [[ $NET_MODE == conteneur ]] && { [[ ${MESH_TS_USERSPACE:-} == 1 ]] || [[ ! -c /dev/net/tun ]]; }; then TS_USERSPACE=true; fi
 TS_PROXY="http://127.0.0.1:1055"  # mode espace utilisateur : le trafic sortant passe par ce proxy de tailscaled
 
 BIND_IP="" ADVERTISE=""
-case "$NET_MODE" in
-  hote)
-    need_root
-    if ! command -v tailscale >/dev/null; then
-      say "Le réseau privé du groupe passe par Tailscale, qui n'est pas installé."
-      [[ $(ask "L'installer maintenant depuis tailscale.com ? [O/n]") =~ ^[nN] ]] && die "installe Tailscale puis relance le script"
-      curl -fsSL https://tailscale.com/install.sh | sh
-    fi
-    say "→ Connexion au réseau privé du groupe"
-    tailscale up --login-server "$LOGIN_SERVER" --authkey "$AUTHKEY" --hostname "media-mesh-$(hostname -s)" >/dev/null
-    BIND_IP=$(tailscale ip -4 | head -1)
-    ADVERTISE=$BIND_IP
-    curl -fsS --max-time 10 -o /dev/null "$GATEWAY/healthz" || die "la gateway ($GATEWAY) ne répond pas depuis ce serveur"
-    ;;
-  local)
-    BIND_IP=$(ip -4 route get "$GW_HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
-    [[ -n $BIND_IP ]] || die "impossible de trouver l'adresse de ce serveur vers $GW_HOST"
-    curl -fsS --max-time 10 -o /dev/null "$GATEWAY/healthz" || die "la gateway ($GATEWAY) ne répond pas depuis ce serveur"
-    ;;
-esac
+if [[ $NET_MODE == local ]]; then
+  BIND_IP=$(ip -4 route get "$GW_HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+  [[ -n $BIND_IP ]] || die "impossible de trouver l'adresse de ce serveur vers $GW_HOST"
+  curl -fsS --max-time 10 -o /dev/null "$GATEWAY/healthz" || die "la gateway ($GATEWAY) ne répond pas depuis ce serveur"
+fi
 
 # --- Fichiers d'installation -----------------------------------------------------------------------
 umask 077
@@ -297,7 +280,8 @@ cat > "$DIR/.env" <<EOF
 MESH_NET_MODE=$NET_MODE
 MESH_IMAGE=$IMAGE
 MESH_GATEWAY_URLS=$GATEWAY
-MESH_JOIN_TOKEN=$JOIN_TOKEN
+# Mode conteneur : le code d'enrôlement n'est donné à l'agent qu'une fois la gateway jointe par le réseau privé.
+MESH_JOIN_TOKEN=$([[ $NET_MODE == local ]] && echo "$JOIN_TOKEN")
 MESH_NODE_NAME=$NODE_NAME
 MESH_BIND_IP=$BIND_IP
 MESH_ADVERTISE_HOST=$ADVERTISE
@@ -313,11 +297,14 @@ TS_LOGIN_SERVER=$LOGIN_SERVER
 TS_HOSTNAME=media-mesh-$(hostname -s)
 TS_USERSPACE=$TS_USERSPACE
 MESH_HTTP_PROXY=$([[ $TS_USERSPACE == true ]] && echo "$TS_PROXY")
+# Rien vers le réseau privé s'il ne passerait pas par Tailscale (app/netwatch.py de l'agent).
+MESH_TAILNET_GUARD=$([[ $TS_USERSPACE == false ]] && echo route || echo proxy)
 EOF
 fi
 umask 022
 
-# Service agent commun aux trois modes ; le mode conteneur remplace le port publié par la pile du conteneur Tailscale.
+# Service agent commun aux deux modes ; en mode conteneur, l'agent ne publie aucun port : seul le Tailscale qui
+# tourne dans sa pile réseau le rend joignable, par le réseau privé.
 AGENT_COMMON='    image: ${MESH_IMAGE}
     restart: unless-stopped
     environment:
@@ -328,6 +315,7 @@ AGENT_COMMON='    image: ${MESH_IMAGE}
       MESH_ADVERTISE_HOST: ${MESH_ADVERTISE_HOST:-}
       MESH_MAX_TRANSCODE_SLOTS: ${MESH_MAX_TRANSCODE_SLOTS:-1}
       HTTP_PROXY: ${MESH_HTTP_PROXY:-}
+      MESH_TAILNET_GUARD: ${MESH_TAILNET_GUARD:-}
     volumes:
       - ${MESH_MOVIES_DIR}:/media/films:ro
       - ${MESH_SERIES_DIR}:/media/series:ro
@@ -342,12 +330,33 @@ AGENT_COMMON='    image: ${MESH_IMAGE}
   echo "name: media-mesh-agent"
   echo "services:"
   if [[ $NET_MODE == conteneur ]]; then
+    echo "  agent:"
+    printf '%s\n' "$AGENT_COMMON"
     cat <<'EOF'
-  # Tailscale séparé de celui de la machine : il rejoint le réseau privé du groupe, l'agent partage sa pile réseau.
+  # Tailscale séparé de celui de la machine, dans la pile réseau de l'agent : il rejoint le réseau privé du groupe.
+  # Si l'agent redémarre, il reçoit une pile neuve et ce conteneur reste dans l'ancienne (plus que lo et
+  # tailscale0) : il s'arrête alors, et Docker le relance dans la pile actuelle de l'agent.
   tailscale:
     image: tailscale/tailscale:stable
     restart: unless-stopped
-    hostname: ${TS_HOSTNAME}
+    network_mode: service:agent   # aucun port sur la machine : l'agent n'est joignable que par le réseau privé
+    depends_on: [agent]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # Le réseau privé ne doit jamais sortir par la route par défaut (Tailscale pas encore connecté) : route
+        # « injoignable » dans la pile partagée ; connecté, Tailscale passe avant (ses propres règles de routage).
+        ip route add unreachable 100.64.0.0/10 2>/dev/null; ip -6 route add unreachable fd7a:115c:a1e0::/48 2>/dev/null
+        containerboot & pid=$$!
+        trap 'kill $$pid; wait $$pid; exit 0' TERM INT
+        n=0
+        while kill -0 $$pid 2>/dev/null; do
+          sleep 5
+          if tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ' | grep -qvxE 'lo|tailscale0'; then n=0; else n=$$((n+1)); fi
+          if [ $$n -ge 3 ]; then echo "pile réseau perdue (le service a redémarré) : arrêt, Docker relance Tailscale"; kill $$pid; wait $$pid; exit 70; fi
+        done
+        wait $$pid
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY}
       TS_AUTH_ONCE: "true"
@@ -359,17 +368,10 @@ AGENT_COMMON='    image: ${MESH_IMAGE}
     volumes:
       - tailscale-state:/var/lib/tailscale
 EOF
+    echo "    cap_add: [NET_ADMIN, NET_RAW]   # routes de la pile réseau de l'agent (et interface tailscale0)"
     if [[ $TS_USERSPACE == false ]]; then
-      cat <<'EOF'
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    cap_add: [NET_ADMIN, NET_RAW]
-EOF
+      printf '    devices:\n      - /dev/net/tun:/dev/net/tun\n'
     fi
-    echo "  agent:"
-    echo "    network_mode: service:tailscale   # aucun port sur la machine : joignable seulement par le réseau privé"
-    echo "    depends_on: [tailscale]"
-    printf '%s\n' "$AGENT_COMMON"
     printf 'volumes:\n  agent-state:\n  tailscale-state:\n'
   else
     echo "  agent:"
@@ -385,7 +387,7 @@ docker compose pull -q --ignore-pull-failures
 
 if [[ $NET_MODE == conteneur ]]; then
   say "→ Connexion du Tailscale de l'agent au réseau privé du groupe"
-  docker compose up -d tailscale
+  docker compose up -d   # l'agent démarre sans code d'enrôlement : il le recevra une fois le réseau privé vérifié
   for _ in $(seq 1 45); do
     BIND_IP=$(docker compose exec -T tailscale tailscale ip -4 2>/dev/null | head -1 | tr -d '\r' || true)
     [[ -n $BIND_IP ]] && break
@@ -400,12 +402,15 @@ if [[ $NET_MODE == conteneur ]]; then
   done
   [[ $reached == 1 ]] || die "la gateway ($GATEWAY) ne répond pas depuis le conteneur Tailscale"
   ADVERTISE=$BIND_IP
-  sed -i "s/^MESH_BIND_IP=.*/MESH_BIND_IP=$BIND_IP/; s/^MESH_ADVERTISE_HOST=.*/MESH_ADVERTISE_HOST=$ADVERTISE/" .env
+  # Seulement maintenant, l'agent reçoit le code d'enrôlement et son IP privée : Docker Compose le recrée, et son
+  # Tailscale avec lui. Avant, une requête vers l'IP de la gateway aurait pu sortir hors du réseau privé (vers une
+  # machine du réseau de cette machine qui aurait la même adresse) avec le code.
+  sed -i "s|^MESH_BIND_IP=.*|MESH_BIND_IP=$BIND_IP|; s|^MESH_ADVERTISE_HOST=.*|MESH_ADVERTISE_HOST=$ADVERTISE|; s|^MESH_JOIN_TOKEN=.*|MESH_JOIN_TOKEN=$JOIN_TOKEN|" .env
 fi
 ok "gateway joignable ; l'agent écoutera sur $BIND_IP:8787"
 
 say "→ Démarrage de l'agent"
-docker compose up -d agent
+docker compose up -d
 for _ in $(seq 1 30); do
   grep -q "agent enrôlé" < <(docker compose logs agent 2>&1) && break
   grep -q "enrôlement refusé" < <(docker compose logs agent 2>&1) && die "la gateway a refusé l'invitation (code déjà utilisé ou expiré ?) : demande-en un nouveau"

@@ -30,8 +30,8 @@
 sudo bash rejoindre.sh mm1.…</pre></li>
       <li>Indique le dossier de tes films, puis celui de tes séries. Ils sont montés <strong>en lecture seule</strong> :
         Media Mesh ne peut ni modifier ni supprimer tes fichiers.</li>
-      <li>Si le réseau passe par Tailscale et qu'il n'est pas installé, le script propose de l'installer
-        (déjà installé et connecté à un autre réseau : voir plus bas).</li>
+      <li>L'agent rejoint le réseau privé du groupe avec son propre Tailscale, dans un conteneur : rien à installer
+        sur ta machine (voir plus bas).</li>
       <li>Au bout de quelques secondes : « ✅ … fait partie du réseau ». Tes titres arrivent dans le catalogue au fil de l'analyse.</li>
     </ol>
 
@@ -55,13 +55,14 @@ sudo bash rejoindre.sh mm1.…</pre></li>
     <h2>Au quotidien</h2>
     <pre>sudo bash /opt/media-mesh/rejoindre.sh --mettre-a-jour   # mise à jour tout de suite (et de son Tailscale)
 sudo bash /opt/media-mesh/rejoindre.sh --desinstaller    # tout retirer (tes fichiers ne sont pas touchés)
-cd /opt/media-mesh &amp;&amp; docker compose logs agent        # en cas de souci (… logs tailscale en mode conteneur)</pre>
+cd /opt/media-mesh &amp;&amp; docker compose logs agent        # en cas de souci (… logs tailscale pour le réseau)</pre>
 
-    <h2>Déjà sur Tailscale ?</h2>
-    <p>Rien à faire de spécial. Si ta machine est déjà connectée à un autre réseau Tailscale, le script n'y touche pas :
-      l'agent rejoint le réseau du groupe avec <strong>son propre Tailscale, dans un conteneur</strong>, et partage sa pile réseau.
-      Il n'ouvre aucun port sur ta machine et n'est joignable que par la gateway du groupe.
-      La mise à jour s'applique aussi à ce Tailscale ; <code>--desinstaller</code> supprime les deux conteneurs.</p>
+    <h2>Et Tailscale sur ma machine ?</h2>
+    <p>Aucun conflit, aujourd'hui ou plus tard. L'agent rejoint le réseau du groupe avec <strong>son propre Tailscale,
+      dans un conteneur</strong> : le système de ta machine n'est pas touché, et tu restes libre d'y installer ton
+      propre Tailscale, sur le réseau de ton choix. L'agent n'ouvre aucun port sur ta machine et n'est joignable que
+      par la gateway du groupe. La mise à jour s'applique aussi à ce Tailscale ; <code>--desinstaller</code> supprime
+      les deux conteneurs.</p>
     <p>Serveur sur le même réseau local que la gateway : l'administrateur peut aussi te donner une invitation « réseau local », sans Tailscale.</p>
   </main>
 </body>

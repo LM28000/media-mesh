@@ -7,6 +7,7 @@ import time
 
 import httpx
 
+from . import netwatch
 from .auth import node_secret, signature
 
 _client: httpx.AsyncClient | None = None
@@ -17,6 +18,7 @@ def start() -> None:
     _client = httpx.AsyncClient(
         timeout=httpx.Timeout(connect=5, read=60, write=60, pool=5),
         limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
+        event_hooks={"request": [netwatch.guard]},  # pas de requête vers le réseau privé sans lui
     )
 
 

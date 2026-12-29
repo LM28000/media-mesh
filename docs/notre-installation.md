@@ -31,8 +31,12 @@ Ce qui est propre à **notre** réseau, en complément des guides génériques. 
 
 - Politique : [`../deploy/headscale-acl.hujson`](../deploy/headscale-acl.hujson) (appliquée le 2026-12-29 ; l'ancienne,
   « tout autorisé », est dans `~/media-mesh/deploy/backup/` sur le serveur).
-- Le serveur hôte n'est pas tagué : il est désigné par son IP (`mesh-gateway`). Il annonce le LAN
-  `192.168.0.0/24`, réservé au groupe des admins.
+- Depuis la 0.7, la gateway a son propre Tailscale (conteneur `media-mesh-tailscale-1`, nœud `media-mesh-gateway`,
+  tag `tag:mesh-gateway`, utilisateur Headscale `media-mesh-gateway`) ; son IP sur le réseau privé est donnée par
+  `./mesh etat`. Le serveur debian (`100.64.0.1`, non tagué) n'a plus de rôle dans Media Mesh : il garde son
+  identité d'admin et annonce le LAN `192.168.0.0/24`, réservé au groupe des admins.
+- Avant la 0.7, la gateway écoutait sur l'IP privée de debian (`100.64.0.1:8788`), désignée par son IP dans la
+  politique (alias `mesh-gateway`).
 
 ## Sauvegarde
 

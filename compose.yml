@@ -1,10 +1,11 @@
 # Media Mesh — serveur hôte : la gateway (catalogue, comptes, flux) et, si tu partages aussi tes
-# propres films, l'agent local. Ne se lance pas à la main : `./mesh setup` crée le .env, `./mesh up` démarre.
+# propres films, l'agent local. Ne se lance pas à la main : `./mesh configurer` crée le .env, `./mesh demarrer` démarre.
 #
 # Réseau :
-#   - la gateway écoute sur l'IP du LAN (tunnel Cloudflare, reverse proxy) et sur l'IP du réseau privé
-#     (agents des membres). Jamais sur 0.0.0.0 ;
-#   - l'agent local n'est joignable que par la gateway, sur le réseau Docker du projet.
+#   - la gateway a son propre Tailscale (service « tailscale »), qui tourne dans sa pile réseau et rejoint le
+#     réseau privé des membres avec le tag tag:mesh-gateway. Le Tailscale du serveur n'est pas utilisé ;
+#   - côté machine, seul le port 8788 de l'IP du LAN est publié (tunnel Cloudflare, reverse proxy) ;
+#   - l'agent local parle à la gateway par le réseau Docker du projet (nom « gateway »).
 name: media-mesh
 
 x-logging: &logging
@@ -41,15 +42,57 @@ services:
       MESH_MAX_STREAMS_PER_USER: ${MESH_MAX_STREAMS_PER_USER:-2}
       MESH_MAX_CONCURRENT_DOWNLOADS: "2"
       MESH_DOWNLOAD_MAX_MBPS: "50"
+      MESH_TAILNET_GUARD: route   # rien vers le réseau privé s'il ne passerait pas par le Tailscale de la gateway
     volumes:
       - gateway-data:/data
     ports:
       - "${MESH_LAN_IP:?IP du serveur sur le réseau local}:8788:8788"
-      - "${MESH_TAILNET_IP:?IP du serveur sur le réseau privé (tailscale ip -4)}:8788:8788"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8788/healthz')"]
       interval: 30s
       timeout: 3s
+    logging: *logging
+
+  # Tailscale de la gateway, séparé de celui du serveur, dans la pile réseau de la gateway : c'est la gateway qui
+  # porte le port du LAN, donc le site public ne dépend jamais de ce conteneur. Son état (identité, IP sur le
+  # réseau privé) est dans le volume tailscale-state : le perdre change l'IP de la gateway, qui est dans les .env
+  # des membres. La clé d'accès ne sert qu'à la première connexion (./mesh demarrer la crée si Headscale tourne ici).
+  tailscale:
+    image: tailscale/tailscale:${MESH_TS_VERSION:-stable}
+    restart: unless-stopped
+    network_mode: service:gateway
+    depends_on: [gateway]
+    # Si la gateway redémarre, elle reçoit une pile neuve et ce conteneur reste dans l'ancienne (plus que lo et
+    # tailscale0) : il s'arrête alors, et Docker le relance dans la pile actuelle de la gateway.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # Le réseau privé ne doit jamais sortir par la route par défaut (Tailscale pas encore connecté) : route
+        # « injoignable » dans la pile partagée ; connecté, Tailscale passe avant (ses propres règles de routage).
+        ip route add unreachable 100.64.0.0/10 2>/dev/null; ip -6 route add unreachable fd7a:115c:a1e0::/48 2>/dev/null
+        containerboot & pid=$$!
+        trap 'kill $$pid; wait $$pid; exit 0' TERM INT
+        n=0
+        while kill -0 $$pid 2>/dev/null; do
+          sleep 5
+          if tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ' | grep -qvxE 'lo|tailscale0'; then n=0; else n=$$((n+1)); fi
+          if [ $$n -ge 3 ]; then echo "pile réseau perdue (le service a redémarré) : arrêt, Docker relance Tailscale"; kill $$pid; wait $$pid; exit 70; fi
+        done
+        wait $$pid
+    environment:
+      TS_AUTHKEY: ${MESH_TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_EXTRA_ARGS: ${MESH_TS_EXTRA_ARGS:-}
+      TS_HOSTNAME: ${MESH_TS_HOSTNAME:-media-mesh-gateway}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"   # la gateway appelle les agents : il lui faut une vraie interface réseau
+      TS_ACCEPT_DNS: "false"
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN, NET_RAW]
+    volumes:
+      - tailscale-state:/var/lib/tailscale
     logging: *logging
 
   agent:
@@ -79,3 +122,4 @@ services:
 volumes:
   gateway-data:
   agent-state:
+  tailscale-state:
