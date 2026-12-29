@@ -292,3 +292,25 @@ def test_source_id_matches_agent():
     from app.library import source_id
 
     assert source_id("n1", "films/a.mkv") == "f31d74fc-d34b-59b6-aa1f-1fd9f2ce490c"
+
+
+def test_remove_node_cleans_catalogue_and_blocks_sync(client):
+    a, b = Agent(client, "Agent Un"), Agent(client, "Membre")
+    a.heartbeat()
+    b.heartbeat()
+    a.full_sync([movie("films/Sintel (2010)/Sintel (2010).mkv", "Sintel", 2010)])
+    b.full_sync([
+        movie("films/Sintel.2010.1080p.mkv", "Sintel", 2010, 1920, 1080),
+        movie("films/Tears of Steel (2012)/Tears of Steel (2012).mp4", "Tears of Steel", 2012),
+    ])
+    assert client.get("/api/v1/titles").json()["total"] == 2
+    assert client.delete(f"/api/v1/admin/nodes/{b.node_id}").status_code == 401
+    r = client.delete(f"/api/v1/admin/nodes/{b.node_id}", headers={"Authorization": "Bearer admin"})
+    assert r.status_code == 200 and r.json()["removed_sources"] == 2 and r.json()["removed_titles"] == 1
+    titles = client.get("/api/v1/titles").json()["items"]
+    assert [t["title"] for t in titles] == ["Sintel"] and titles[0]["total_sources"] == 1
+    assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]
+    b.heartbeat()  # un agent retiré mais encore allumé ne réapparaît pas
+    assert b.post("/agent/v1/sync/begin", {}).status_code == 403
+    assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]
+    assert client.delete("/api/v1/admin/nodes/inconnu", headers={"Authorization": "Bearer admin"}).status_code == 404

@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -20,12 +20,13 @@ from pydantic import BaseModel, Field
 from . import agents, catalog, metadata, metrics, oidc, playback, presence, stream, sync
 from .auth import hash_token, require_admin
 from .config import get_settings
-from .db import connect, init_db, now
+from .db import connect, init_db, now, transaction
 
 __version__ = "0.5.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("mesh.gateway")
 
 
 class MaskStreamTokens(logging.Filter):
@@ -153,6 +154,33 @@ def create_join_token(body: JoinTokenIn) -> dict:
     finally:
         conn.close()
     return {"join_token": token, "expires_in_hours": body.ttl_hours}
+
+
+@app.delete("/api/v1/admin/nodes/{node_id}", dependencies=[Depends(require_admin)], tags=["admin"])
+def remove_node(node_id: str) -> dict:
+    """Retire un serveur du réseau : ses fichiers quittent le catalogue, et il ne peut plus se synchroniser.
+
+    Les œuvres qui n'existaient que chez lui disparaissent (avec la progression de lecture associée).
+    Arrêter l'agent du membre et révoquer sa machine dans Headscale (voir deploy/EXPOSITION.md).
+    """
+    conn = connect()
+    try:
+        with transaction(conn):
+            if conn.execute("SELECT 1 FROM nodes WHERE id = ?", (node_id,)).fetchone() is None:
+                raise HTTPException(404, "serveur inconnu")
+            conn.execute(
+                "DELETE FROM playback_sessions WHERE source_id IN (SELECT id FROM sources WHERE node_id = ?)", (node_id,)
+            )
+            sources = conn.execute("DELETE FROM sources WHERE node_id = ?", (node_id,)).rowcount
+            conn.execute(
+                "UPDATE nodes SET enabled = 0, status = 'offline', sync_open_generation = NULL WHERE id = ?", (node_id,)
+            )
+            items = conn.execute("DELETE FROM items WHERE id NOT IN (SELECT item_id FROM sources)").rowcount
+            titles = conn.execute("DELETE FROM titles WHERE id NOT IN (SELECT title_id FROM items)").rowcount
+    finally:
+        conn.close()
+    log.info("serveur %s retiré : %d fichiers, %d éléments, %d œuvres", node_id, sources, items, titles)
+    return {"node_id": node_id, "removed_sources": sources, "removed_items": items, "removed_titles": titles}
 
 
 # Interface web (SPA), servie en dernier : toutes les routes ci-dessus restent prioritaires.

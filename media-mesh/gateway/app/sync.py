@@ -193,6 +193,8 @@ def _require_open_generation(conn: sqlite3.Connection, node_id: str, generation:
 def sync_begin(node_id: str = Depends(require_agent), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     with transaction(conn):
         node = _require_node(conn, node_id)
+        if not node["enabled"]:
+            raise HTTPException(403, "serveur retiré du réseau par l'administrateur")
         generation = max(node["sync_generation"], node["sync_open_generation"] or 0) + 1
         conn.execute("UPDATE nodes SET sync_open_generation = ? WHERE id = ?", (generation, node_id))
     return {"generation": generation}

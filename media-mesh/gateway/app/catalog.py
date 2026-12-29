@@ -190,7 +190,7 @@ def list_nodes(conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
         SELECT n.id, n.name, n.status, n.enabled, n.last_heartbeat, n.agent_version, n.scan_state,
                n.max_transcode_slots, n.active_transcodes, n.sync_generation, n.last_sync_at,
                (SELECT COUNT(*) FROM sources s WHERE s.node_id = n.id AND s.present = 1) AS sources
-        FROM nodes n ORDER BY n.name COLLATE NOCASE
+        FROM nodes n WHERE n.enabled = 1 ORDER BY n.name COLLATE NOCASE
         """
     ).fetchall()
     return [dict(r) | {"enabled": bool(r["enabled"])} for r in rows]

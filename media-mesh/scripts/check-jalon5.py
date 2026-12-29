@@ -118,7 +118,7 @@ def set_budget(mbps: str) -> None:
     env = {**os.environ, "MESH_EGRESS_BUDGET_MBPS": mbps}
     subprocess.run(COMPOSE + ["up", "-d", "gateway"], env=env, check=True, capture_output=True)
     wait_for(lambda: api("GET", "/healthz")[0] == 200, 60)
-    wait_for(lambda: all(n["status"] == "online" for n in api("GET", "/api/v1/nodes")[1]["items"]), 60)
+    wait_for(lambda: all(n["status"] == "online" for n in api("GET", "/api/v1/nodes")[1]), 60)
 
 
 def budget() -> None:
