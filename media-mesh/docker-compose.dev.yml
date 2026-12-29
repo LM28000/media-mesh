@@ -1,0 +1,57 @@
+# Environnement de développement : 1 gateway + 2 agents sur des vidéos de test synthétiques.
+#   ./testdata/generate.sh && docker compose -f docker-compose.dev.yml up -d --build
+name: media-mesh-dev
+
+x-agent: &agent
+  build: ./agent
+  restart: unless-stopped
+  depends_on: [gateway]
+
+services:
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    environment:
+      MESH_DB_PATH: /data/gateway.db
+      MESH_MASTER_KEY: ${MESH_MASTER_KEY:-dev-only-master-key-0123456789abcdef}
+      MESH_ADMIN_TOKEN: ${MESH_ADMIN_TOKEN:-dev-admin}
+      MESH_BOOTSTRAP_JOIN_TOKENS: dev-join-token-1,dev-join-token-2
+      MESH_OFFLINE_AFTER_SEC: "45"
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+    volumes:
+      - gateway-data:/data
+    ports:
+      - "127.0.0.1:18788:8788"
+
+  agent-1:
+    <<: *agent
+    environment:
+      MESH_GATEWAY_URLS: http://gateway:8788
+      MESH_JOIN_TOKEN: dev-join-token-1
+      MESH_NODE_NAME: Agent Un
+      MESH_ADVERTISE_HOST: agent-1
+      MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
+      MESH_SCAN_INTERVAL_SEC: "300"
+    volumes:
+      - ./testdata/agent-1/films:/media/films:ro
+      - ./testdata/agent-1/series:/media/series:ro
+      - agent1-state:/state
+
+  agent-2:
+    <<: *agent
+    environment:
+      MESH_GATEWAY_URLS: http://gateway:8788
+      MESH_JOIN_TOKEN: dev-join-token-2
+      MESH_NODE_NAME: Agent Deux
+      MESH_ADVERTISE_HOST: agent-2
+      MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
+      MESH_SCAN_INTERVAL_SEC: "300"
+    volumes:
+      - ./testdata/agent-2/films:/media/films:ro
+      - ./testdata/agent-2/series:/media/series:ro
+      - agent2-state:/state
+
+volumes:
+  gateway-data:
+  agent1-state:
+  agent2-state:

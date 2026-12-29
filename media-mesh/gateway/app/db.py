@@ -1,0 +1,191 @@
+"""SQLite (WAL) : schéma, connexions et transactions."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from .config import get_settings
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE users (
+    id            TEXT PRIMARY KEY,
+    oidc_sub      TEXT UNIQUE NOT NULL,
+    display_name  TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    disabled      INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL
+);
+
+-- Le secret d'un nœud n'est PAS stocké : il est dérivé de la clé maître (auth.node_secret).
+CREATE TABLE nodes (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    owner_user_id         TEXT REFERENCES users(id),
+    overlay_host          TEXT,
+    api_port              INTEGER NOT NULL DEFAULT 8787,
+    status                TEXT NOT NULL DEFAULT 'offline' CHECK (status IN ('online', 'degraded', 'offline')),
+    last_heartbeat        INTEGER,
+    agent_version         TEXT,
+    max_transcode_slots   INTEGER NOT NULL DEFAULT 1,
+    active_transcodes     INTEGER NOT NULL DEFAULT 0,
+    cpu_load              REAL,
+    scan_state            TEXT,
+    upload_mbps           INTEGER,
+    enabled               INTEGER NOT NULL DEFAULT 1,
+    sync_generation       INTEGER NOT NULL DEFAULT 0,
+    sync_open_generation  INTEGER,
+    last_sync_at          INTEGER,
+    created_at            INTEGER NOT NULL
+);
+CREATE INDEX ix_nodes_status ON nodes(status);
+
+CREATE TABLE join_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    label       TEXT,
+    max_uses    INTEGER,
+    uses        INTEGER NOT NULL DEFAULT 0,
+    expires_at  INTEGER,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE titles (
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
+    tmdb_id          INTEGER,
+    title            TEXT NOT NULL,
+    original_title   TEXT,
+    year             INTEGER,
+    overview         TEXT,
+    poster_path      TEXT,
+    search_text      TEXT NOT NULL,
+    tmdb_checked_at  INTEGER,
+    created_at       INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX ux_titles_tmdb ON titles(kind, tmdb_id) WHERE tmdb_id IS NOT NULL;
+
+-- Clés de rapprochement (kind|titre normalisé|année) -> œuvre. Une œuvre peut en avoir plusieurs.
+CREATE TABLE title_aliases (
+    match_key  TEXT PRIMARY KEY,
+    title_id   TEXT NOT NULL REFERENCES titles(id) ON DELETE CASCADE
+);
+CREATE INDEX ix_aliases_title ON title_aliases(title_id);
+
+CREATE TABLE items (
+    id              TEXT PRIMARY KEY,
+    title_id        TEXT NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+    season_number   INTEGER,
+    episode_number  INTEGER,
+    episode_title   TEXT,
+    duration_sec    INTEGER
+);
+CREATE UNIQUE INDEX ux_items ON items(title_id, IFNULL(season_number, -1), IFNULL(episode_number, -1));
+
+CREATE TABLE sources (
+    id             TEXT PRIMARY KEY,
+    item_id        TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    node_id        TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    rel_path       TEXT NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    mtime          INTEGER NOT NULL,
+    quick_hash     TEXT NOT NULL,
+    sha256         TEXT,
+    container      TEXT,
+    video_codec    TEXT,
+    video_profile  TEXT,
+    bit_depth      INTEGER,
+    width          INTEGER,
+    height         INTEGER,
+    hdr            TEXT,
+    bitrate_kbps   INTEGER,
+    duration_sec   INTEGER,
+    present        INTEGER NOT NULL DEFAULT 1,
+    last_seen_gen  INTEGER NOT NULL,
+    UNIQUE (node_id, rel_path)
+);
+CREATE INDEX ix_sources_item ON sources(item_id) WHERE present = 1;
+
+CREATE TABLE source_tracks (
+    source_id          TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    kind               TEXT NOT NULL CHECK (kind IN ('audio', 'subtitle')),
+    idx                INTEGER NOT NULL,
+    codec              TEXT,
+    language           TEXT,
+    channels           INTEGER,
+    is_default         INTEGER NOT NULL DEFAULT 0,
+    is_forced          INTEGER NOT NULL DEFAULT 0,
+    external_rel_path  TEXT,
+    PRIMARY KEY (source_id, kind, idx)
+);
+
+CREATE TABLE playback_sessions (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL REFERENCES users(id),
+    source_id      TEXT NOT NULL REFERENCES sources(id),
+    mode           TEXT NOT NULL CHECK (mode IN ('direct', 'remux', 'transcode', 'download')),
+    est_kbps       INTEGER NOT NULL,
+    started_at     INTEGER NOT NULL,
+    last_activity  INTEGER NOT NULL,
+    ended_at       INTEGER
+);
+
+CREATE TABLE watch_progress (
+    user_id       TEXT NOT NULL REFERENCES users(id),
+    item_id       TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    position_sec  INTEGER NOT NULL,
+    completed     INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL,
+    PRIMARY KEY (user_id, item_id)
+);
+"""
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def connect(path: str | None = None) -> sqlite3.Connection:
+    # isolation_level=None : autocommit, les transactions sont explicites (voir transaction()).
+    conn = sqlite3.connect(path or get_settings().db_path, timeout=10, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+
+def init_db(path: str | None = None) -> None:
+    conn = connect(path)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            conn.executescript(SCHEMA)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        elif version > SCHEMA_VERSION:
+            raise RuntimeError(f"Base en version {version}, plus récente que le code ({SCHEMA_VERSION})")
+    finally:
+        conn.close()
+
+
+def get_conn() -> Iterator[sqlite3.Connection]:
+    """Dépendance FastAPI : une connexion par requête."""
+    conn = connect()
+    try:
+        yield conn
+    finally:
+        conn.close()

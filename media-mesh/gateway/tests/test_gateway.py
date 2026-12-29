@@ -1,0 +1,230 @@
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+MASTER = "test-master-key-0123456789abcdef0123456789"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("MESH_DB_PATH", str(tmp_path / "gw.db"))
+    monkeypatch.setenv("MESH_MASTER_KEY", MASTER)
+    monkeypatch.setenv("MESH_ADMIN_TOKEN", "admin")
+    monkeypatch.setenv("MESH_BOOTSTRAP_JOIN_TOKENS", "join-token-dev")
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    from app.main import app
+
+    with TestClient(app) as c:
+        yield c
+    get_settings.cache_clear()
+
+
+class Agent:
+    def __init__(self, client: TestClient, name: str):
+        self.c = client
+        r = client.post("/agent/v1/enroll", json={"join_token": "join-token-dev", "name": name})
+        assert r.status_code == 200, r.text
+        self.node_id, self.secret = r.json()["node_id"], r.json()["node_secret"]
+
+    def post(self, path, payload):
+        from app.auth import signature
+
+        body = json.dumps(payload).encode()
+        ts = int(time.time())
+        return self.c.post(
+            path,
+            content=body,
+            headers={
+                "content-type": "application/json",
+                "x-mesh-node": self.node_id,
+                "x-mesh-ts": str(ts),
+                "x-mesh-signature": signature(self.secret, "POST", path, ts, body),
+            },
+        )
+
+    def heartbeat(self):
+        r = self.post("/agent/v1/heartbeat", {"name": None})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def full_sync(self, files, commit=True):
+        gen = self.post("/agent/v1/sync/begin", {}).json()["generation"]
+        r = self.post("/agent/v1/sync/batch", {"generation": gen, "files": files})
+        assert r.status_code == 200, r.text
+        if commit:
+            r = self.post("/agent/v1/sync/commit", {"generation": gen, "total_files": len(files)})
+            assert r.status_code == 200, r.text
+            return r.json()
+        return gen
+
+
+def movie(rel, title, year, w=1280, h=720, codec="h264", qh=None):
+    return {
+        "rel_path": rel,
+        "size_bytes": 1000,
+        "mtime": 1,
+        "quick_hash": qh or f"hash-{rel}",
+        "container": "mkv",
+        "video_codec": codec,
+        "width": w,
+        "height": h,
+        "duration_sec": 600,
+        "tracks": [{"kind": "audio", "idx": 1, "codec": "aac", "language": "eng", "channels": 2, "is_default": True}],
+        "parsed": {"kind": "movie", "title": title, "year": year},
+    }
+
+
+def episode(rel, show, year, s, e):
+    f = movie(rel, show, year)
+    f["parsed"] = {"kind": "episode", "title": show, "year": year, "season": s, "episode": e}
+    return f
+
+
+def test_rejects_bad_signature(client):
+    a = Agent(client, "A")
+    a.secret = "wrong"
+    assert a.post("/agent/v1/heartbeat", {}).status_code == 401
+
+
+def test_rejects_unknown_join_token(client):
+    r = client.post("/agent/v1/enroll", json={"join_token": "not-a-real-token", "name": "X"})
+    assert r.status_code == 403
+
+
+def test_single_use_join_token(client):
+    tok = client.post("/api/v1/admin/join-tokens", json={"label": "Paul"}, headers={"Authorization": "Bearer admin"})
+    token = tok.json()["join_token"]
+    assert client.post("/agent/v1/enroll", json={"join_token": token, "name": "Paul"}).status_code == 200
+    assert client.post("/agent/v1/enroll", json={"join_token": token, "name": "Paul"}).status_code == 403
+
+
+def test_dedup_movies_and_series_across_nodes(client):
+    a, b = Agent(client, "Agent Un"), Agent(client, "Agent Deux")
+    a.heartbeat()
+    b.heartbeat()
+    a.full_sync(
+        [
+            movie("films/Big Buck Bunny (2008)/Big Buck Bunny (2008).mp4", "Big Buck Bunny", 2008),
+            movie("films/Sintel (2010)/Sintel (2010).mkv", "Sintel", 2010),
+            episode("series/Pioneer One (2010)/S01/E01.mkv", "Pioneer One", 2010, 1, 1),
+            episode("series/Pioneer One (2010)/S01/E02.mkv", "Pioneer One", 2010, 1, 2),
+        ]
+    )
+    b.full_sync(
+        [
+            movie("films/Big.Buck.Bunny.2008.1080p.mkv", "Big Buck Bunny", 2008, 1920, 1080, "hevc"),
+            movie("films/Tears of Steel (2012)/Tears of Steel (2012).mp4", "Tears of Steel", 2012),
+            episode("series/Pioneer One (2010)/S01/E02.mkv", "Pioneer One", 2010, 1, 2),
+            episode("series/Pioneer One (2010)/S01/E03.mkv", "Pioneer One", 2010, 1, 3),
+        ]
+    )
+    titles = client.get("/api/v1/titles").json()
+    by_name = {t["title"]: t for t in titles["items"]}
+    assert titles["total"] == 4
+    assert by_name["Big Buck Bunny"]["total_sources"] == 2
+    series = by_name["Pioneer One"]
+    assert series["kind"] == "series" and series["episodes"] == 3 and series["total_sources"] == 4
+
+    detail = client.get(f"/api/v1/titles/{series['id']}").json()
+    eps = detail["seasons"][0]["episodes"]
+    assert [e["episode"] for e in eps] == [1, 2, 3]
+    assert len(eps[1]["sources"]) == 2
+
+    bbb = client.get(f"/api/v1/titles/{by_name['Big Buck Bunny']['id']}").json()
+    assert {s["resolution"] for s in bbb["sources"]} == {"720p", "1080p"}
+
+
+def test_presence_and_availability(client):
+    from app.db import connect
+    from app.sync import mark_stale_nodes_offline
+
+    a, b = Agent(client, "A"), Agent(client, "B")
+    a.heartbeat()
+    b.heartbeat()
+    a.full_sync([movie("f/x.mkv", "Shared", 2000), movie("f/y.mkv", "Only A", 2001)])
+    b.full_sync([movie("f/z.mkv", "Shared", 2000)])
+
+    conn = connect()
+    conn.execute("UPDATE nodes SET last_heartbeat = last_heartbeat - 100 WHERE id = ?", (a.node_id,))
+    assert mark_stale_nodes_offline(conn, 45) == 1
+    conn.close()
+
+    nodes = {n["name"]: n for n in client.get("/api/v1/nodes").json()}
+    assert nodes["A"]["status"] == "offline" and nodes["B"]["status"] == "online"
+    items = {t["title"]: t for t in client.get("/api/v1/titles").json()["items"]}
+    assert items["Shared"]["available"] is True and items["Shared"]["available_sources"] == 1
+    assert items["Only A"]["available"] is False
+    available = client.get("/api/v1/titles", params={"available": True}).json()
+    assert [t["title"] for t in available["items"]] == ["Shared"]
+
+    a.heartbeat()
+    assert {n["name"]: n["status"] for n in client.get("/api/v1/nodes").json()}["A"] == "online"
+
+
+def test_removed_file_marked_absent_only_after_commit(client):
+    a = Agent(client, "A")
+    a.heartbeat()
+    a.full_sync([movie("f/1.mkv", "One", 2001), movie("f/2.mkv", "Two", 2002)])
+    # Scan interrompu : batch partiel sans commit -> rien ne disparaît.
+    a.full_sync([movie("f/1.mkv", "One", 2001)], commit=False)
+    assert client.get("/api/v1/titles").json()["total"] == 2
+    # Scan complet sans « Two » -> retiré.
+    r = a.full_sync([movie("f/1.mkv", "One", 2001)])
+    assert r["marked_absent"] == 1
+    assert [t["title"] for t in client.get("/api/v1/titles").json()["items"]] == ["One"]
+
+
+def test_commit_refuses_incomplete_sync(client):
+    a = Agent(client, "A")
+    a.heartbeat()
+    gen = a.full_sync([movie("f/1.mkv", "One", 2001)], commit=False)
+    r = a.post("/agent/v1/sync/commit", {"generation": gen, "total_files": 2})
+    assert r.status_code == 409
+
+
+def test_stale_generation_rejected(client):
+    a = Agent(client, "A")
+    a.heartbeat()
+    old = a.post("/agent/v1/sync/begin", {}).json()["generation"]
+    a.post("/agent/v1/sync/begin", {})
+    r = a.post("/agent/v1/sync/batch", {"generation": old, "files": [movie("f/1.mkv", "One", 2001)]})
+    assert r.status_code == 409
+
+
+def test_rebuilt_gateway_recognises_agent(client):
+    """Un agent signé avec un secret dérivé de la clé maître est recréé même si la base a été perdue."""
+    from app.db import connect
+
+    a = Agent(client, "A")
+    conn = connect()
+    conn.execute("DELETE FROM nodes")
+    conn.close()
+    hb = a.heartbeat()
+    assert hb["committed_generation"] == 0  # l'agent saura qu'il doit tout renvoyer
+    assert len(client.get("/api/v1/nodes").json()) == 1
+
+
+def test_merge_titles_on_same_tmdb(client):
+    """Fusion utilisée par l'enrichissement TMDB : « Big Buck Bunny » sans année rejoint la fiche identifiée."""
+    from app.db import connect, transaction
+    from app.library import merge_titles
+
+    a = Agent(client, "A")
+    a.heartbeat()
+    a.full_sync([movie("f/1.mkv", "Big Buck Bunny", 2008), movie("f/2.mkv", "Big Buck Bunny", None)])
+    ids = {t["year"]: t["id"] for t in client.get("/api/v1/titles").json()["items"]}
+    assert len(ids) == 2
+    conn = connect()
+    with transaction(conn):
+        merge_titles(conn, ids[None], ids[2008])
+    conn.close()
+    titles = client.get("/api/v1/titles").json()["items"]
+    assert len(titles) == 1 and titles[0]["total_sources"] == 2
+    # Un nouveau scan avec l'ancien nom retombe sur la fiche fusionnée (via les alias).
+    a.full_sync([movie("f/1.mkv", "Big Buck Bunny", 2008), movie("f/2.mkv", "Big Buck Bunny", None)])
+    assert len(client.get("/api/v1/titles").json()["items"]) == 1
