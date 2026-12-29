@@ -130,3 +130,40 @@ Accueillir un membre :
    d'enrôlement (`POST /api/v1/admin/join-tokens`, `MESH_ADMIN_TOKEN` du `.env`) ;
 4. vérifier depuis sa machine : `nc -zv 100.64.0.1 8788` réussit ; `nc -zv 100.64.0.1 22` et
    `nc -zv 192.168.0.75 22` échouent.
+
+## 8. Sauvegarde des données de la gateway
+
+Ce qui doit être sauvegardé : la base `gateway.db` (comptes, progression de lecture, serveurs
+membres, jetons). Le catalogue s'y trouve aussi, mais il se reconstruit tout seul à la synchro
+suivante des agents. Les films eux-mêmes restent chez chaque membre.
+
+La base vit dans le volume Docker `media-mesh_gateway-data`, **hors de `/docker`** : Kopia ne la
+voit pas directement. Chaque nuit :
+
+1. 03:30 — `/docker/services/scripts/backup-databases.sh` trouve les conteneurs portant le label
+   `eu.du-cray.backup.cmd`, lance la commande dans le conteneur (`python -m app.backup` : copie
+   cohérente même en pleine écriture, vérifiée par `integrity_check`) et écrit
+   `/docker/backups/db/media-mesh-gateway-1_<date>.sqlite.gz` (14 jours gardés).
+   Un échec passe le moniteur Uptime Kuma « Sauvegarde SQL (nocturne) » en rouge.
+2. 04:00 — Kopia emporte `/docker`, donc ce fichier, vers le dépôt distant.
+
+Copie à la main :
+
+```bash
+docker exec media-mesh-gateway-1 python -m app.backup | gzip > gateway_$(date +%F).sqlite.gz
+```
+
+Restauration :
+
+```bash
+cd ~/media-mesh
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env stop gateway
+gunzip -c /docker/backups/db/media-mesh-gateway-1_<date>.sqlite.gz > /tmp/gateway.db
+docker run --rm -v media-mesh_gateway-data:/data -v /tmp/gateway.db:/restore.db:ro alpine \
+  sh -c 'rm -f /data/gateway.db-wal /data/gateway.db-shm && cp /restore.db /data/gateway.db && chown 10001:999 /data/gateway.db'
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env start gateway
+rm /tmp/gateway.db
+```
+
+`MESH_MASTER_KEY` (dans `deploy/.env`) doit être la même qu'au moment de la sauvegarde : les
+secrets des agents en sont dérivés. Garde une copie de `deploy/.env` dans ton gestionnaire de mots de passe.
