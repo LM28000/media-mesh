@@ -49,6 +49,7 @@ cd agent   && uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --wit
 | `GET /auth/login` · `GET /auth/callback` · `POST /auth/logout` | Connexion Authentik (OIDC) |
 | `GET /api/v1/me` · `GET /api/v1/me/continue` | Compte connecté · reprise de lecture |
 | `GET /metrics` | Prometheus (Bearer `MESH_METRICS_TOKEN`) |
+| `DELETE /api/v1/admin/nodes/{id}` | Retire un serveur (Bearer admin) : ses fichiers quittent le catalogue, il ne peut plus se synchroniser |
 | `POST /api/v1/admin/join-tokens` | Jeton d'enrôlement d'un nouveau serveur (Bearer admin) |
 | `POST /agent/v1/{enroll,heartbeat,sync/begin,sync/batch,sync/commit}` | Agents (signature HMAC) |
 
