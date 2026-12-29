@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from .client import GatewayClient, GatewayError, GatewayUnavailable, signature
 from .config import Settings, get_settings
 from .hls import NAME_RE, HlsManager, SlotsFull, UnknownSession
-from .scanner import ScanAborted, scan
+from .scanner import EXTERNAL_SUB_IDX_BASE, ScanAborted, external_subtitle_files, scan
 from .sources import sha256_file
 from .state import State
 
@@ -262,6 +262,33 @@ async def serve_file(source_id: str):
     return FileResponse(path, media_type=MEDIA_TYPES.get(container, "application/octet-stream"), stat_result=st)
 
 
+SUB_MAX_BYTES = 10 * 1024 * 1024
+SUB_MEDIA_TYPES = {".srt": "application/x-subrip", ".ass": "text/x-ssa", ".ssa": "text/x-ssa", ".vtt": "text/vtt"}
+
+
+@app.get("/internal/v1/sources/{source_id}/subtitles/{idx}", dependencies=[Depends(require_gateway)])
+async def serve_subtitle(source_id: str, idx: int):
+    """Sous-titres externes d'une vidéo : seulement les fichiers voisins qui portent son nom (« Film.fr.srt »)."""
+    agent: Agent = app.state.agent
+    row = agent.state.by_source_id(source_id)
+    if row is None:
+        raise HTTPException(404, "source inconnue (sous-titres)")
+    video = Path(row["abs_path"]).resolve()
+    if not any(video.is_relative_to(root) for root in _library_roots()):
+        raise HTTPException(403, "chemin hors bibliothèque")
+    try:
+        names = external_subtitle_files(video.stem, os.listdir(video.parent))
+    except OSError:
+        raise HTTPException(404, "dossier disparu (sous-titres)") from None
+    n = idx - EXTERNAL_SUB_IDX_BASE
+    if not 0 <= n < len(names):
+        raise HTTPException(404, "sous-titres inconnus")
+    sub = (video.parent / names[n]).resolve()
+    if sub.parent != video.parent or not sub.is_file() or sub.stat().st_size > SUB_MAX_BYTES:
+        raise HTTPException(404, "sous-titres inconnus")
+    return FileResponse(sub, media_type=SUB_MEDIA_TYPES.get(sub.suffix.lower(), "text/plain"))
+
+
 @app.post("/internal/v1/sources/{source_id}/sha256", dependencies=[Depends(require_gateway)])
 async def request_sha256(source_id: str) -> dict:
     return app.state.agent.sha256_status(source_id)
@@ -271,6 +298,7 @@ class HlsIn(BaseModel):
     source_id: str
     mode: str  # remux | transcode
     profile: str
+    audio_index: int | None = None  # piste choisie par l'utilisateur (gateway ≥ 0.7)
 
 
 HLS_MEDIA_TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".m4s": "video/iso.segment", ".mp4": "video/mp4"}
@@ -285,7 +313,9 @@ async def hls_create(session_id: str, body: HlsIn) -> dict:
     if row is None:
         raise HTTPException(404, "source inconnue")
     try:
-        await agent.hls.create(session_id, body.source_id, row["abs_path"], json.loads(row["summary"]), body.mode, body.profile)
+        await agent.hls.create(
+            session_id, body.source_id, row["abs_path"], json.loads(row["summary"]), body.mode, body.profile, body.audio_index
+        )
     except SlotsFull as exc:
         raise HTTPException(503, f"plus d'emplacement libre : {exc}") from None
     except ValueError as exc:

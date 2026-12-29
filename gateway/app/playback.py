@@ -39,12 +39,16 @@ DEFAULT_KBPS = 8000
 
 
 class PlayIn(BaseModel):
-    player: Literal["web", "external"] = "web"
+    player: Literal["web", "external", "app"] = "web"
     video: list[str] = Field(default_factory=lambda: ["h264"])
     audio: list[str] = Field(default_factory=lambda: ["aac", "mp3", "opus"])
     containers: list[str] = Field(default_factory=lambda: ["mp4", "webm"])
     max_kbps: int | None = Field(default=None, gt=0)
     download: bool = False
+    # Choix de l'utilisateur (app) : une version précise, une piste audio (index de la piste, ou langue).
+    source_id: str | None = Field(default=None, max_length=64)
+    audio_index: int | None = Field(default=None, ge=0)
+    audio_language: str | None = Field(default=None, max_length=8)
 
 
 class PingIn(BaseModel):
@@ -56,14 +60,63 @@ def default_audio(tracks: list) -> dict | sqlite3.Row | None:
     return next((t for t in audio if t["is_default"]), audio[0] if audio else None)
 
 
-def decide_mode(src: sqlite3.Row | dict, tracks: list, profile: PlayIn) -> str:
+# Codes de langue des fichiers (ISO 639-2 B ou T, 639-1) ramenés à une même clé : fre = fra = fr.
+LANG_ALIASES = {
+    "fre": "fr", "fra": "fr", "eng": "en", "ger": "de", "deu": "de", "spa": "es", "ita": "it", "por": "pt",
+    "dut": "nl", "nld": "nl", "jpn": "ja", "kor": "ko", "chi": "zh", "zho": "zh", "rus": "ru", "ara": "ar",
+    "pol": "pl", "swe": "sv", "nor": "no", "nob": "no", "dan": "da", "fin": "fi", "tur": "tr", "gre": "el",
+    "ell": "el", "heb": "he", "hin": "hi", "cze": "cs", "ces": "cs", "hun": "hu", "rum": "ro", "ron": "ro",
+}
+
+
+def lang_key(code: str | None) -> str | None:
+    if not code:
+        return None
+    code = code.strip().lower().split("-")[0]
+    return LANG_ALIASES.get(code, code)
+
+
+def pick_audio(tracks: list, body: PlayIn) -> dict | sqlite3.Row | None:
+    """Piste audio : l'index demandé (version choisie), sinon la langue demandée, sinon la piste par défaut."""
+    audio = [t for t in tracks if t["kind"] == "audio"]
+    if body.audio_index is not None:
+        hit = next((t for t in audio if t["idx"] == body.audio_index), None)
+        if hit is not None:
+            return hit
+    want = lang_key(body.audio_language)
+    if want:
+        hit = [t for t in audio if lang_key(t["language"]) == want]
+        if hit:
+            return next((t for t in hit if t["is_default"]), hit[0])
+    return default_audio(tracks)
+
+
+def track_list(tracks: list, base_url: str | None) -> dict:
+    """Pistes de la version lue, pour le sélecteur du lecteur. Sous-titres externes : URL à part."""
+    audio = [
+        {"idx": t["idx"], "codec": t["codec"], "language": t["language"], "channels": t["channels"], "default": bool(t["is_default"])}
+        for t in tracks if t["kind"] == "audio"
+    ]
+    subs = []
+    for t in tracks:
+        if t["kind"] != "subtitle":
+            continue
+        sub = {"idx": t["idx"], "codec": t["codec"], "language": t["language"], "forced": bool(t["is_forced"]),
+               "external": bool(t["external_rel_path"])}
+        if t["external_rel_path"] and base_url:
+            sub["url"] = f"{base_url}/sub/{t['idx']}"
+        subs.append(sub)
+    return {"audio": sorted(audio, key=lambda a: a["idx"]), "subtitles": sorted(subs, key=lambda a: a["idx"])}
+
+
+def decide_mode(src: sqlite3.Row | dict, tracks: list, profile: PlayIn, audio: dict | sqlite3.Row | None = None) -> str:
     """direct : le client lit le fichier tel quel ; remux : changer de conteneur / convertir l'audio ;
     transcode : réencoder la vidéo."""
     if profile.download or profile.player == "external":
         return "direct"  # VLC, mpv et un téléchargement prennent le fichier tel quel
     video_ok = (src["video_codec"] or "") in profile.video
     bitrate_ok = not (profile.max_kbps and src["bitrate_kbps"] and src["bitrate_kbps"] > profile.max_kbps)
-    audio = default_audio(tracks)
+    audio = audio if audio is not None else default_audio(tracks)
     audio_ok = audio is None or (audio["codec"] or "") in profile.audio
     container_ok = (src["container"] or "") in profile.containers
     if video_ok and bitrate_ok and audio_ok and container_ok:
@@ -155,10 +208,17 @@ def _urls(request: Request, token: str, mode: str) -> dict:
     return urls
 
 
-async def start_agent_session(node: sqlite3.Row | dict, node_id: str, session_id: str, source_id: str, mode: str, profile: str) -> bool:
-    """Demande à l'agent de préparer la session HLS. False si plus d'emplacement libre (503)."""
+async def start_agent_session(
+    node: sqlite3.Row | dict, node_id: str, session_id: str, source_id: str, mode: str, profile: str, audio_index: int | None = None
+) -> bool:
+    """Demande à l'agent de préparer la session HLS. False si plus d'emplacement libre (503).
+
+    audio_index : piste choisie ; un agent antérieur à 0.7 l'ignore et prend la piste par défaut."""
     path = f"/internal/v1/hls/{session_id}"
-    body = json.dumps({"source_id": source_id, "mode": mode, "profile": profile}).encode()
+    payload = {"source_id": source_id, "mode": mode, "profile": profile}
+    if audio_index is not None:
+        payload["audio_index"] = audio_index
+    body = json.dumps(payload).encode()
     headers = {"content-type": "application/json", **agents.signed_headers(node_id, "POST", path, body)}
     r = await agents.client().post(agents.url(node, path), content=body, headers=headers)
     if r.status_code == 503:
@@ -180,15 +240,22 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
     item, rows, tracks = await asyncio.to_thread(_load_candidates, item_id)
     if item is None:
         raise HTTPException(404, "élément introuvable")
+    if body.audio_index is not None and not body.source_id:
+        raise HTTPException(422, "audio_index désigne une piste d'une version précise : indiquer aussi source_id")
+    if body.source_id:
+        rows = [r for r in rows if r["id"] == body.source_id]
+        if not rows:
+            raise HTTPException(503, "cette version n'est pas disponible en ce moment : en choisir une autre")
     if not rows:
         raise HTTPException(503, "aucune source en ligne pour cet élément")
+    audio_of = {r["id"]: pick_audio(tracks.get(r["id"], []), body) for r in rows}
 
     def rank(mode_src: tuple[str, sqlite3.Row]) -> tuple:
         mode, src = mode_src
         busy = mode == "transcode" and src["active_transcodes"] >= src["max_transcode_slots"]
         return (MODE_RANK[mode], busy, -(src["upload_mbps"] or 0), -(src["height"] or 0))
 
-    ranked = sorted(((decide_mode(r, tracks.get(r["id"], []), body), r) for r in rows), key=rank)
+    ranked = sorted(((decide_mode(r, tracks.get(r["id"], []), body, audio_of[r["id"]]), r) for r in rows), key=rank)
 
     def _usage() -> dict:
         conn = connect()
@@ -219,7 +286,9 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
             continue
         if mode in HLS_MODES:
             try:
-                if not await start_agent_session(src, src["node_id"], session_id, src["id"], mode, profile):
+                audio = audio_of[src["id"]]
+                if not await start_agent_session(src, src["node_id"], session_id, src["id"], mode, profile,
+                                                 audio["idx"] if audio is not None else None):
                     log.info("nœud %r : plus d'emplacement pour %s, essai suivant", src["node_name"], mode)
                     slots_full = True
                     continue
@@ -239,6 +308,8 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         raise HTTPException(503, "aucune source joignable pour cet élément")
 
     mode, profile, src, est = chosen
+    audio = audio_of[src["id"]]
+    audio_index = audio["idx"] if audio is not None and mode in HLS_MODES else None
     session_mode = "download" if body.download else mode
     player = "download" if body.download else body.player
     ts = now()
@@ -248,8 +319,8 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         try:
             conn.execute(
                 "INSERT INTO playback_sessions(id, user_id, source_id, item_id, mode, player, profile, est_kbps, "
-                "started_at, last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (session_id, user["id"], src["id"], item_id, session_mode, player, profile, est, ts, ts),
+                "started_at, last_activity, audio_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (session_id, user["id"], src["id"], item_id, session_mode, player, profile, est, ts, ts, audio_index),
             )
             wp = conn.execute(
                 "SELECT position_sec, completed FROM watch_progress WHERE user_id = ? AND item_id = ?", (user["id"], item_id)
@@ -266,7 +337,8 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
 
     resume, display_title = await asyncio.to_thread(_create)
     metrics.PLAYS.labels(session_mode).inc()
-    token, exp = tokens.issue(session_id, src["id"], session_mode, TOKEN_TTL_SEC, profile)
+    token, exp = tokens.issue(session_id, src["id"], session_mode, TOKEN_TTL_SEC, profile, audio_index)
+    urls = _urls(request, token, session_mode)
     log.info("lecture %s : source %s sur %r (%s %s)", session_id, src["id"], src["node_name"], session_mode, profile or "")
     return {
         "session_id": session_id,
@@ -279,7 +351,9 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         "title": display_title,
         "expires_at": exp,
         "alternatives": len(rows) - 1,
-        **_urls(request, token, session_mode),
+        "audio_index": audio["idx"] if audio is not None else None,
+        "tracks": track_list(tracks.get(src["id"], []), urls["direct_url"].rsplit("/file", 1)[0]),
+        **urls,
     }
 
 
@@ -315,7 +389,7 @@ def ping(
                 "completed = excluded.completed, updated_at = excluded.updated_at",
                 (user["id"], s["item_id"], body.position_sec, completed, ts),
             )
-    token, exp = tokens.issue(session_id, s["source_id"], s["mode"], TOKEN_TTL_SEC, s["profile"])
+    token, exp = tokens.issue(session_id, s["source_id"], s["mode"], TOKEN_TTL_SEC, s["profile"], s["audio_index"])
     return {"session_id": session_id, "expires_at": exp, **_urls(request, token, s["mode"])}
 
 

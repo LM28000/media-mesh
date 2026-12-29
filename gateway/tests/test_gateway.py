@@ -419,11 +419,16 @@ def test_gateway_accepts_previous_agent_payloads(client):
     assert [(t["title"], t["available"]) for t in titles] == [("Sintel", True)]
 
 
+# Routes d'agent plus récentes que N-1 : la gateway ne s'en sert que pour une fonction annexe, et répond
+# proprement quand l'agent ne l'a pas encore (test ci-dessous). Toute autre nouvelle route casse la règle N-1.
+OPTIONAL_AGENT_ROUTES = {"/internal/v1/sources/{}/subtitles/{}": "0.7.0 : sous-titres externes"}
+
+
 def test_gateway_only_calls_routes_of_previous_agent():
     import pathlib
     import re
 
-    known = {line.split(" ", 1)[1] for line in COMPAT["agent_routes"]}
+    known = {line.split(" ", 1)[1] for line in COMPAT["agent_routes"]} | set(OPTIONAL_AGENT_ROUTES)
     used = set()
     for src in (pathlib.Path(__file__).parents[1] / "app").glob("*.py"):
         for path in re.findall(r'"(/internal/v1/[^"]*)"', src.read_text()):

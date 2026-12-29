@@ -123,12 +123,12 @@ def _sources_by_item(conn: sqlite3.Connection, item_ids: list[str]) -> dict[str,
                 "bitrate_kbps": r["bitrate_kbps"],
                 "size_bytes": r["size_bytes"],
                 "audio": [
-                    {"codec": t["codec"], "language": t["language"], "channels": t["channels"], "default": bool(t["is_default"])}
+                    {"idx": t["idx"], "codec": t["codec"], "language": t["language"], "channels": t["channels"], "default": bool(t["is_default"])}
                     for t in ts
                     if t["kind"] == "audio"
                 ],
                 "subtitles": [
-                    {"codec": t["codec"], "language": t["language"], "forced": bool(t["is_forced"]), "external": bool(t["external_rel_path"])}
+                    {"idx": t["idx"], "codec": t["codec"], "language": t["language"], "forced": bool(t["is_forced"]), "external": bool(t["external_rel_path"])}
                     for t in ts
                     if t["kind"] == "subtitle"
                 ],

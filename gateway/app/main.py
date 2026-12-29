@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agents, catalog, metadata, metrics, oidc, playback, presence, stream, sync
+from . import agents, catalog, devices, metadata, metrics, oidc, playback, presence, stream, sync
 from .auth import hash_token, require_admin
 from .config import get_settings
 from .db import connect, init_db, now, transaction
@@ -74,6 +74,8 @@ app.include_router(catalog.router)
 app.include_router(playback.router)
 app.include_router(stream.router)
 app.include_router(oidc.router)
+app.include_router(devices.auth_router)
+app.include_router(devices.api_router)
 app.include_router(metrics.router)
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

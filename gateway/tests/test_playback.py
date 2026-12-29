@@ -52,6 +52,10 @@ def fake_agent(seen: list):
             if parts[5] == "index.m3u8":
                 return httpx.Response(200, content=_chunks(PLAYLIST.encode()), headers={"content-type": "application/vnd.apple.mpegurl"})
             return httpx.Response(200, content=_chunks(b"TS" * 100), headers={"content-type": "video/mp2t"})
+        if parts[5:6] == ["subtitles"]:
+            if STATE.get("old_agent"):
+                return httpx.Response(404, json={"detail": "Not Found"})  # agent 0.6 : route absente
+            return httpx.Response(200, content=b"1\n00:00:01,000 --> 00:00:02,000\nBonjour\n")
         rng = request.headers.get("range")
         if rng:
             start, end = rng.removeprefix("bytes=").split("-")
@@ -307,3 +311,82 @@ def test_access_log_masks_tokens():
     rec = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s"', ("1.2.3.4", "GET", "/s/abc.def/file?dl=1"), None)
     MaskStreamTokens().filter(rec)
     assert rec.getMessage() == '1.2.3.4 - "GET /s/***/file?dl=1"'
+
+
+# --- Choix des pistes (app) -------------------------------------------------------------------
+
+
+def two_audio(rel="f/vo-vf.mp4"):
+    f = mp4(rel)
+    f["tracks"] = [
+        {"kind": "audio", "idx": 1, "codec": "ac3", "language": "eng", "channels": 6, "is_default": True},
+        {"kind": "audio", "idx": 2, "codec": "aac", "language": "fre", "channels": 2, "is_default": False},
+        {"kind": "subtitle", "idx": 3, "codec": "subrip", "language": "fre", "is_forced": False},
+        {"kind": "subtitle", "idx": 1000, "codec": "subrip", "language": "fre", "is_forced": False,
+         "external_rel_path": "f/vo-vf.fr.srt"},
+    ]
+    return f
+
+
+def test_audio_track_choice_changes_mode_and_reaches_agent(env):
+    c, a, seen = env
+    item_id = _sync_and_item(c, a, [two_audio()])
+    # Piste par défaut (AC3) illisible par le navigateur : remux, l'agent reçoit la piste 1.
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"}).json()
+    assert play["mode"] == "remux" and play["audio_index"] == 1 and STATE["created"][-1]["audio_index"] == 1
+    c.delete(f"/api/v1/sessions/{play['session_id']}")
+    # VF demandée par langue (« fra » trouve « fre ») : piste AAC, lecture directe.
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web", "audio_language": "fra"}).json()
+    assert play["mode"] == "direct" and play["audio_index"] == 2
+    assert [t["idx"] for t in play["tracks"]["audio"]] == [1, 2]
+    c.delete(f"/api/v1/sessions/{play['session_id']}")
+    # Index de piste : seulement avec une version précise.
+    assert c.post(f"/api/v1/items/{item_id}/play", json={"audio_index": 2}).status_code == 422
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"audio_index": 2, "source_id": play["source_id"]}).json()
+    assert play["mode"] == "direct" and play["audio_index"] == 2
+    assert c.post(f"/api/v1/items/{item_id}/play", json={"source_id": "inconnue"}).status_code == 503
+
+
+def test_app_profile_plays_mkv_hevc_ac3_directly(env):
+    c, a, seen = env
+    f = movie("f/uhd.mkv", "Sintel", 2010, w=3840, h=2160, codec="hevc")
+    f["tracks"][0]["codec"] = "ac3"
+    item_id = _sync_and_item(c, a, [f])
+    app = {"player": "app", "video": ["h264", "hevc", "av1"], "audio": ["aac", "ac3", "eac3", "dts", "opus"], "containers": ["mkv", "mp4"]}
+    play = c.post(f"/api/v1/items/{item_id}/play", json=app).json()
+    assert play["mode"] == "direct"
+    c.delete(f"/api/v1/sessions/{play['session_id']}")
+    assert c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"}).json()["mode"] == "transcode"
+
+
+def test_external_subtitles_served_and_old_agent_degrades(env):
+    c, a, seen = env
+    item_id = _sync_and_item(c, a, [two_audio()])
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "app"}).json()
+    subs = {s["idx"]: s for s in play["tracks"]["subtitles"]}
+    assert "url" not in subs[3] and subs[1000]["external"] is True
+    url = subs[1000]["url"].replace("http://testserver", "")
+    r = c.get(url)
+    assert r.status_code == 200 and b"Bonjour" in r.content and r.headers["content-type"].startswith("application/x-subrip")
+    assert seen[-1].url.path.endswith("/subtitles/1000")
+    assert c.get(url.replace("/sub/1000", "/sub/3")).status_code == 404  # piste intégrée : lue dans le fichier
+    STATE["old_agent"] = True
+    r = c.get(url)
+    assert r.status_code == 404 and "mis à jour" in r.json()["detail"]
+
+
+def test_ping_keeps_chosen_audio_for_hls_restart(env):
+    c, a, seen = env
+    from app import tokens
+
+    f = two_audio("f/vo-vf.mkv")
+    f["container"] = "mkv"
+    item_id = _sync_and_item(c, a, [f])
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web", "audio_language": "fr"}).json()
+    assert play["mode"] == "remux" and STATE["created"][-1]["audio_index"] == 2
+    renewed = c.post(f"/api/v1/sessions/{play['session_id']}/ping", json={"position_sec": 10}).json()
+    token = renewed["hls_url"].split("/s/")[1].split("/")[0]
+    assert tokens.verify(token)["a"] == 2
+    STATE["hls_sessions"].clear()  # l'agent a redémarré : la session est recréée avec la même piste
+    assert c.get(renewed["hls_url"].replace("http://testserver", "")).status_code == 200
+    assert STATE["created"][-1]["audio_index"] == 2

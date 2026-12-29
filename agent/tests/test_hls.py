@@ -52,3 +52,23 @@ def test_slots_and_session_ids(tmp_path):
         assert m.active_transcodes == 0 and not (tmp_path / "hls" / sid1).exists()
 
     asyncio.run(run())
+
+
+def test_requested_audio_track_wins_over_default():
+    from app.hls import default_audio
+
+    summary = {"tracks": [
+        {"kind": "audio", "idx": 1, "codec": "ac3", "is_default": True},
+        {"kind": "audio", "idx": 2, "codec": "aac", "is_default": False},
+    ]}
+    assert default_audio(summary) == (1, "ac3")
+    assert default_audio(summary, 2) == (2, "aac")
+    assert default_audio(summary, 9) == (1, "ac3")  # piste inconnue : celle par défaut
+
+
+def test_external_subtitle_files_order_is_stable_and_scoped_to_the_video():
+    from app.scanner import external_subtitle_files
+
+    files = ["Film.mkv", "Film.fr.srt", "Film.en.forced.ass", "Film.srt", "Autre.fr.srt", "Film 2.fr.srt", "Film.fr.txt"]
+    assert external_subtitle_files("Film", files) == ["Film.en.forced.ass", "Film.fr.srt", "Film.srt"]
+    assert external_subtitle_files("Film", list(reversed(files))) == ["Film.en.forced.ass", "Film.fr.srt", "Film.srt"]

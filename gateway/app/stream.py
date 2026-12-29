@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from . import agents, metrics, tokens
@@ -151,6 +151,43 @@ async def stream_file(token: str, request: Request, dl: int = 0):
     )
 
 
+SUB_MEDIA_TYPES = {"subrip": "application/x-subrip", "ass": "text/x-ssa", "ssa": "text/x-ssa", "vtt": "text/vtt", "webvtt": "text/vtt"}
+
+
+def _external_sub(source_id: str, idx: int) -> sqlite3.Row | None:
+    conn = connect()
+    try:
+        return conn.execute(
+            "SELECT codec FROM source_tracks WHERE source_id = ? AND kind = 'subtitle' AND idx = ? AND external_rel_path IS NOT NULL",
+            (source_id, idx),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+@router.get("/s/{token}/sub/{idx}")
+async def stream_subtitle(token: str, idx: int):
+    """Sous-titres externes (.srt, .ass… posés à côté du film), servis par l'agent (≥ 0.7)."""
+    claims, src = await _authorize(token)
+    track = await asyncio.to_thread(_external_sub, src["id"], idx)
+    if track is None:
+        raise HTTPException(404, "sous-titres inconnus")
+    path = f"/internal/v1/sources/{src['id']}/subtitles/{idx}"
+    try:
+        r = await agents.client().get(agents.url(src, path), headers=agents.signed_headers(src["node_id"], "GET", path))
+    except httpx.HTTPError as exc:
+        log.warning("agent injoignable pour les sous-titres de %s : %s", src["id"], exc)
+        raise HTTPException(502, "serveur source injoignable") from None
+    if r.status_code == 404 and b'"Not Found"' in r.content:
+        # Agent antérieur à 0.7 : la route n'existe pas. Le film reste lisible, sans ces sous-titres.
+        raise HTTPException(404, "sous-titres indisponibles : le serveur source doit être mis à jour")
+    if r.status_code != 200:
+        raise HTTPException(404 if r.status_code == 404 else 502, "sous-titres indisponibles")
+    # Encodage laissé tel quel (UTF-8 ou Latin-1 selon le fichier) : les lecteurs le détectent.
+    return Response(r.content, media_type=SUB_MEDIA_TYPES.get(track["codec"] or "", "text/plain"),
+                    headers={"cache-control": "private, max-age=3600"})
+
+
 @router.get("/s/{token}/hls/{name}")
 async def stream_hls(token: str, name: str):
     """Playlist et segments HLS (remux / transcodage) produits par l'agent."""
@@ -172,7 +209,7 @@ async def stream_hls(token: str, name: str):
             # L'agent a fermé la session (pause prolongée, redémarrage) : on la recrée et on réessaie.
             await upstream.aclose()
             log.info("session HLS %s recréée sur l'agent", claims["sid"])
-            if not await start_agent_session(src, src["node_id"], claims["sid"], src["id"], claims["m"], claims["p"]):
+            if not await start_agent_session(src, src["node_id"], claims["sid"], src["id"], claims["m"], claims["p"], claims.get("a")):
                 raise HTTPException(503, "plus d'emplacement de transcodage libre sur le serveur source")
             upstream = await fetch()
     except httpx.HTTPError as exc:

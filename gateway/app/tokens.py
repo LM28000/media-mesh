@@ -31,11 +31,15 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def issue(session_id: str, source_id: str, mode: str, ttl_sec: int, profile: str | None = None) -> tuple[str, int]:
+def issue(
+    session_id: str, source_id: str, mode: str, ttl_sec: int, profile: str | None = None, audio_index: int | None = None
+) -> tuple[str, int]:
     exp = int(time.time()) + ttl_sec
     claims = {"sid": session_id, "src": source_id, "m": mode, "exp": exp}
     if profile:
         claims["p"] = profile  # permet de recréer la session HLS même si la base a été perdue
+    if audio_index is not None:
+        claims["a"] = audio_index
     body = _b64(json.dumps(claims, separators=(",", ":")).encode())
     sig = _b64(hmac.new(_key(), body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}", exp

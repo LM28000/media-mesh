@@ -73,9 +73,11 @@ class HlsSession:
         return self.proc is not None and self.proc.returncode is None
 
 
-def default_audio(summary: dict) -> tuple[int | None, str | None]:
+def default_audio(summary: dict, wanted: int | None = None) -> tuple[int | None, str | None]:
+    """Piste audio : celle demandée par la gateway si elle existe, sinon celle par défaut."""
     audio = [t for t in summary.get("tracks", []) if t["kind"] == "audio"]
-    track = next((t for t in audio if t.get("is_default")), audio[0] if audio else None)
+    track = next((t for t in audio if wanted is not None and t["idx"] == wanted), None)
+    track = track or next((t for t in audio if t.get("is_default")), audio[0] if audio else None)
     return (track["idx"], track["codec"]) if track else (None, None)
 
 
@@ -141,7 +143,9 @@ class HlsManager:
     def _count(self, mode: str) -> int:
         return sum(1 for s in self.sessions.values() if s.mode == mode)
 
-    async def create(self, session_id: str, source_id: str, abs_path: str, summary: dict, mode: str, profile: str) -> HlsSession:
+    async def create(
+        self, session_id: str, source_id: str, abs_path: str, summary: dict, mode: str, profile: str, audio_index: int | None = None
+    ) -> HlsSession:
         if not SESSION_ID_RE.match(session_id):
             raise ValueError("identifiant de session invalide")
         existing = self.sessions.get(session_id)
@@ -154,7 +158,7 @@ class HlsManager:
             raise SlotsFull(f"{self.max_remux} remux déjà en cours")
         if mode == "transcode" and profile not in PROFILES:
             raise ValueError(f"profil inconnu : {profile}")
-        audio_index, audio_codec = default_audio(summary)
+        audio_index, audio_codec = default_audio(summary, audio_index)
         s = HlsSession(
             id=session_id, source_id=source_id, abs_path=abs_path, mode=mode, profile=profile,
             duration=float(summary.get("duration_sec") or 0), video_codec=summary.get("video_codec"),

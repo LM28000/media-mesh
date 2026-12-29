@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from .config import get_settings
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Migrations appliquées dans l'ordre au-dessus du schéma de base (version 1).
 MIGRATIONS: dict[int, str] = {
@@ -39,6 +39,42 @@ MIGRATIONS: dict[int, str] = {
     CREATE INDEX ix_web_sessions_user ON web_sessions(user_id);
     ALTER TABLE users ADD COLUMN email TEXT;
     ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+    """,
+    6: """
+    -- Applications (téléphone, ordinateur, TV) : un jeton opaque par appareil, révocable.
+    CREATE TABLE devices (
+        id          TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash  TEXT UNIQUE NOT NULL,
+        name        TEXT NOT NULL,
+        platform    TEXT NOT NULL,
+        app_version TEXT,
+        created_at  INTEGER NOT NULL,
+        last_seen   INTEGER NOT NULL,
+        expires_at  INTEGER NOT NULL
+    );
+    CREATE INDEX ix_devices_user ON devices(user_id);
+    -- Code à usage unique rendu à l'app après la connexion Authentik (échangé avec le vérificateur PKCE).
+    CREATE TABLE app_auth_codes (
+        code_hash   TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        challenge   TEXT NOT NULL,
+        name        TEXT NOT NULL,
+        platform    TEXT NOT NULL,
+        expires_at  INTEGER NOT NULL
+    );
+    -- Connexion d'une TV par code affiché (validé depuis un appareil déjà connecté).
+    CREATE TABLE device_codes (
+        device_code_hash TEXT PRIMARY KEY,
+        user_code        TEXT UNIQUE NOT NULL,
+        name             TEXT NOT NULL,
+        platform         TEXT NOT NULL,
+        user_id          TEXT REFERENCES users(id) ON DELETE CASCADE,
+        expires_at       INTEGER NOT NULL,
+        last_poll        INTEGER NOT NULL DEFAULT 0
+    );
+    -- Piste audio choisie (remux / transcodage), pour recréer la session HLS à l'identique.
+    ALTER TABLE playback_sessions ADD COLUMN audio_index INTEGER;
     """,
 }
 

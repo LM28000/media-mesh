@@ -4,6 +4,7 @@
 - /auth/callback : échange le code, valide l'ID token (signature JWKS, émetteur, audience, nonce),
                    vérifie le groupe, crée ou met à jour l'utilisateur et ouvre une session web
 - /auth/logout   : ferme la session web
+Les applications passent par le même flux (devices.py : /auth/app/start), puis reçoivent un jeton d'appareil.
 Les sessions web sont stockées côté serveur (empreinte du cookie uniquement) : révocables à tout moment.
 """
 
@@ -160,6 +161,11 @@ IDP_DOWN = "Le service de connexion (Authentik) ne répond pas. Réessaie dans q
 
 @router.get("/login")
 async def login(next: str = "/") -> Response:
+    return await start_login(next)
+
+
+async def start_login(next: str = "/", app: dict | None = None) -> Response:
+    """Redirige vers Authentik. `app` : connexion d'une application (voir devices.py), rendue par /callback."""
     _require_oidc()
     s = get_settings()
     try:
@@ -175,6 +181,8 @@ async def login(next: str = "/") -> Response:
         "next": next if next.startswith("/") and not next.startswith("//") else "/",
         "exp": int(time.time()) + FLOW_TTL_SEC,
     }
+    if app:
+        flow["app"] = app
     params = {
         "response_type": "code",
         "client_id": s.oidc_client_id,
@@ -281,6 +289,15 @@ async def callback(request: Request, code: str | None = None, state: str | None 
     user_id, disabled = await asyncio.to_thread(upsert_user, claims)
     if disabled:
         return _error_page("Ton compte est désactivé.", 403)
+    if flow.get("app"):
+        # Connexion d'une application : pas de session web, un code à usage unique rendu à l'app.
+        from . import devices
+
+        target = await asyncio.to_thread(devices.issue_app_code, user_id, flow["app"])
+        log.info("connexion de %r depuis l'app (%s)", claims.get("preferred_username") or claims["sub"], flow["app"]["platform"])
+        resp = RedirectResponse(target, status_code=302)
+        resp.delete_cookie(FLOW_COOKIE, path="/")
+        return resp
     raw = await asyncio.to_thread(create_web_session, user_id)
     log.info("connexion de %r", claims.get("preferred_username") or claims["sub"])
     resp = RedirectResponse(flow["next"], status_code=302)

@@ -27,6 +27,13 @@ SKIP_DIRS = {"@eaDir", "#recycle", "$RECYCLE.BIN", "lost+found", "extras", "feat
 EXTERNAL_SUB_IDX_BASE = 1000
 
 
+def external_subtitle_files(stem: str, filenames) -> list[str]:
+    """Sous-titres posés à côté d'une vidéo (« Film.fr.srt » pour « Film.mkv »), dans un ordre stable :
+    le n-ième reçoit l'index EXTERNAL_SUB_IDX_BASE + n (scan) et se retrouve ainsi (route de l'agent)."""
+    subs = [f for f in filenames if PurePosixPath(f).suffix.lower() in SUBTITLE_EXTENSIONS]
+    return sorted(s for s in subs if s.startswith(stem + ".") or s == stem + PurePosixPath(s).suffix)
+
+
 class ScanAborted(Exception):
     """Une bibliothèque est absente ou vide : on ne synchronise pas (disque démonté ?)."""
 
@@ -103,7 +110,7 @@ def scan(libraries: tuple[Library, ...], state: State, node_id: str, probe_worke
                 rel_path = f"{lib.label}/{'/'.join(rel_parts)}"
                 stem = abs_path.stem
                 external = []
-                for n, sub in enumerate(sorted(s for s in subs if s.startswith(stem + ".") or s == stem + PurePosixPath(s).suffix)):
+                for n, sub in enumerate(external_subtitle_files(stem, subs)):
                     lang, forced = subtitle_language(stem, sub)
                     sub_rel = str(PurePosixPath(rel_path).parent / sub)
                     external.append(

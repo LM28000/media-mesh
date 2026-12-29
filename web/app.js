@@ -154,6 +154,7 @@ const routes = [
   [/^#\/title\/([\w-]+)$/, viewTitle],
   [/^#\/play\/([\w-]+)$/, viewPlayer],
   [/^#\/servers$/, viewServers],
+  [/^#\/appareils?$/, viewDevices],
 ];
 let cleanup = null;
 
@@ -163,9 +164,9 @@ async function route() {
   if (cleanup) { const c = cleanup; cleanup = null; await c(); }
   const hash = location.hash || "#/";
   const [path, query] = hash.split("?");
-  document.querySelectorAll("[data-nav]").forEach((a) => {
-    a.classList.toggle("active", (a.dataset.nav === "servers") === path.startsWith("#/servers") && !path.startsWith("#/title") && !path.startsWith("#/play"));
-  });
+  const section = path.startsWith("#/servers") ? "servers" : path.startsWith("#/appareil") ? "devices"
+    : /^#?\/?$/.test(path) ? "catalog" : "";
+  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === section));
   for (const [re, view] of routes) {
     const m = path.match(re);
     if (m) {
@@ -516,6 +517,48 @@ async function viewServers() {
           h("dt", {}, "Transcodages"), h("dd", {}, `${n.active_transcodes} / ${n.max_transcode_slots}`),
           h("dt", {}, "Dernière synchro"), h("dd", {}, fmtAgo(n.last_sync_at)),
           h("dt", {}, "Version"), h("dd", {}, n.agent_version || "?"))))));
+}
+
+// --- Appareils : applications connectées, connexion d'une TV par code ---------------------------
+
+const PLATFORMS = { android: "Android", androidtv: "Android TV", windows: "Windows", macos: "macOS", linux: "Linux", ios: "iOS" };
+
+async function viewDevices(params) {
+  const devices = await api("/api/v1/me/devices");
+  const code = h("input", { id: "tv-code", class: "input", autocomplete: "off", autocapitalize: "characters", spellcheck: "false",
+    placeholder: "ABCD-EFGH", maxlength: "9", value: params.get("code") || "" });
+  const form = h("form", { class: "tv-form" },
+    h("label", { for: "tv-code" }, "Code affiché sur la TV"), code,
+    h("button", { class: "btn primary", type: "submit" }, "Connecter la TV"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const tv = await api("/api/v1/devices/approve", { method: "POST", body: { user_code: code.value } });
+      toast(`« ${tv.name} » est connectée à ton compte.`);
+      code.value = "";
+      setTimeout(() => viewDevices(new URLSearchParams()), 6000);  // la TV récupère son jeton en quelques secondes
+    } catch (err) { toast(err.message, true); }
+  });
+  const list = devices.length ? h("div", { class: "servers" }, ...devices.map((d) =>
+    h("div", { class: "server" },
+      h("h3", {}, d.name),
+      h("dl", { class: "kv" },
+        h("dt", {}, "Type"), h("dd", {}, PLATFORMS[d.platform] || d.platform),
+        h("dt", {}, "Version"), h("dd", {}, d.app_version || "?"),
+        h("dt", {}, "Dernière utilisation"), h("dd", {}, fmtAgo(d.last_seen))),
+      h("button", { class: "btn small", type: "button", onclick: async () => {
+        if (!confirm(`Déconnecter « ${d.name} » ? Il faudra s'y reconnecter.`)) return;
+        try { await api(`/api/v1/me/devices/${d.id}`, { method: "DELETE" }); viewDevices(new URLSearchParams()); }
+        catch (err) { toast(err.message, true); }
+      } }, "Déconnecter"))))
+    : h("p", { class: "muted" }, "Aucune application connectée pour l'instant.");
+  show(h("h1", {}, "Appareils"),
+    h("h2", {}, "Connecter une TV"),
+    h("p", { class: "muted" }, "Ouvre Media Mesh sur la TV : elle affiche un code. Saisis-le ici pour la connecter à ton compte."),
+    form,
+    h("h2", {}, "Applications connectées"),
+    list);
+  if (params.get("code")) code.focus();
 }
 
 // --- Démarrage -----------------------------------------------------------------------------------

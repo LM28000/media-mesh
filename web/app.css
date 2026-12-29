@@ -197,3 +197,12 @@ td { padding: 10px; border-bottom: 1px solid var(--line); }
 .doc code, .doc pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88rem; background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; }
 .doc code { padding: 1px 5px; }
 .doc pre { padding: 12px 14px; overflow-x: auto; white-space: pre; }
+
+/* Appareils : connexion d'une TV par code */
+.tv-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0 28px; }
+.tv-form label { width: 100%; color: var(--muted); font-size: 14px; }
+.tv-form .input {
+  width: 12ch; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line);
+  background: var(--bg-2); color: var(--text); font: 600 20px ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase;
+}
+.tv-form .input:focus { border-color: var(--accent); outline: none; }
