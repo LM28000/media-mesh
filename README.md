@@ -20,7 +20,7 @@ Navigateur ─┤ catalogue · comptes · choix de la source · flux ├─ rés
 | **Administrateur** au quotidien | [`docs/exploitation.md`](docs/exploitation.md) | `./mesh etat`, `inviter`, `retirer`, `sauvegarder` |
 | **Développeur** | [`docs/developpement.md`](docs/developpement.md) | stack de dev, tests, API |
 
-Spécification et feuille de route : [`docs/specification.md`](docs/specification.md).
+Spécification et feuille de route : [`docs/specification.md`](docs/specification.md). Application de lecture (proposition) : [`docs/app-architecture.md`](docs/app-architecture.md).
 
 ## Charte
 
