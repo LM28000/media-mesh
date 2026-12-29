@@ -326,59 +326,148 @@ async function viewPlayer(itemId, params) {
   const root = h("div", { class: "player" }, h("div", { class: "player-bar" }, back, title, info, h("span", { class: "spacer" }), restart), msg, video);
   show(root);
 
-  let session = null, hls = null, pingTimer = null, idleTimer = null;
-  const ping = () => session && api(`/api/v1/sessions/${session.session_id}/ping`, { method: "POST", body: { position_sec: Math.floor(video.currentTime || 0) } }).catch(() => {});
+  // Reprise automatique (spec §6.4) : coupure réseau, redémarrage de la gateway, serveur qui disparaît…
+  // On redemande une session (éventuellement sur un autre serveur) à la position atteinte, pendant 5 min.
+  const RECOVER_FOR_MS = 5 * 60 * 1000, STALL_MS = 25000;
+  let session = null, hls = null, pingTimer = null, idleTimer = null, stallTimer = null;
+  let alive = true, recovering = false, everPlayed = false, lastPos = 0;
+  // Remux en cours (playlist EVENT, « live » pour hls.js) : la durée connue grandit au fil de ffmpeg.
+  // holdFor = position visée tant que la playlist ne la couvre pas encore ; edgeWait = rattrapé ffmpeg.
+  let live = false, holdFor = null, edgeWait = false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const position = () => holdFor ?? Math.floor(video.currentTime || lastPos);
+  const waitMsg = (text) => msg.replaceChildren(h("div", {}, h("div", { class: "spinner" }), h("p", {}, text)));
+  const ping = () => session && api(`/api/v1/sessions/${session.session_id}/ping`, { method: "POST", body: { position_sec: position() } }).catch(() => {});
   const wake = () => { root.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => !video.paused && root.classList.add("idle"), 2500); };
   root.addEventListener("mousemove", wake);
   const onKey = (e) => { if (e.key === "Escape" && !document.fullscreenElement) back.click(); };
   document.addEventListener("keydown", onKey);
 
+  const detach = () => {
+    clearTimeout(stallTimer);
+    live = false; edgeWait = false;
+    if (hls) { hls.destroy(); hls = null; }
+    const old = session;
+    session = null;
+    if (old) api(`/api/v1/sessions/${old.session_id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    video.removeAttribute("src"); video.load();
+  };
+
   cleanup = async () => {
-    clearInterval(pingTimer); clearTimeout(idleTimer);
+    alive = false;
+    clearInterval(pingTimer); clearTimeout(idleTimer); clearTimeout(stallTimer);
     document.title = "Media Mesh";
     document.removeEventListener("keydown", onKey);
-    if (session) { await ping(); api(`/api/v1/sessions/${session.session_id}`, { method: "DELETE", keepalive: true }).catch(() => {}); }
-    if (hls) hls.destroy();
-    video.removeAttribute("src"); video.load();
+    if (session) await ping();
+    detach();
   };
   window.addEventListener("pagehide", () => cleanup && cleanup(), { once: true });
 
-  try {
+  const seekWhenReady = (pos) => { if (pos) video.addEventListener("loadedmetadata", () => { video.currentTime = pos; }, { once: true }); };
+
+  // start = null au premier lancement : position demandée (?from=) ou reprise enregistrée.
+  async function attach(start) {
     session = await api(`/api/v1/items/${itemId}/play`, { method: "POST", body: CAPS });
+    if (start === null) start = Number(params.get("from")) || session.resume_position_sec || 0;
+    title.textContent = session.title || "Lecture";
+    document.title = `${session.title} — Media Mesh`;
+    info.textContent = `${MODE_LABEL[session.mode]}${session.profile && session.mode === "transcode" ? ` ${session.profile.replace("h264-", "")}` : ""} · ${session.node_name}`;
+    if (session.hls_url && window.Hls && window.Hls.isSupported()) {
+      hls = new window.Hls({ startPosition: start, maxBufferLength: 30 });
+      hls.loadSource(session.hls_url);
+      hls.attachMedia(video);
+      holdFor = start || null;
+      hls.on(window.Hls.Events.LEVEL_LOADED, (_, data) => {
+        live = data.details.live;
+        if (holdFor === null) return;
+        if (live && data.details.totalduration < holdFor + 8) { waitMsg(`Préparation de la reprise à ${fmtClock(holdFor)}…`); return; }
+        const target = holdFor;
+        holdFor = null;
+        if (Math.abs(video.currentTime - target) > 2) video.currentTime = target;  // hls.js s'est calé ailleurs
+        msg.replaceChildren();
+        video.play().catch(() => {});
+      });
+      hls.on(window.Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return;
+        // hls.js a déjà réessayé plusieurs fois avant de déclarer l'erreur fatale.
+        if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else recover();
+      });
+    } else if (session.hls_url) {
+      video.src = session.hls_url;  // Safari : HLS natif
+      seekWhenReady(start);
+    } else {
+      video.src = session.direct_url;
+      seekWhenReady(start);
+    }
+    return start;
+  }
+
+  async function recover() {
+    if (recovering || !alive) return;
+    recovering = true;
+    const pos = position();
+    detach();
+    const until = Date.now() + RECOVER_FOR_MS;
+    let delay = 2000, why = "";
+    while (alive && Date.now() < until) {
+      msg.replaceChildren(h("div", {}, h("div", { class: "spinner" }),
+        h("p", {}, `Connexion perdue. Reprise à ${fmtClock(pos)}…`), why && h("p", { class: "muted" }, why)));
+      await sleep(delay);
+      if (!alive) return;
+      try {
+        await attach(pos);
+        recovering = false;
+        video.play().catch(() => {});
+        return;
+      } catch (e) {
+        why = e.status ? e.message : "Serveur injoignable, nouvel essai automatique.";
+        // 401/403/404 : session ou titre perdus, inutile d'insister. 429/5xx/réseau : on réessaie.
+        if (e.status && e.status < 500 && e.status !== 408 && e.status !== 429) break;
+        delay = Math.min(delay * 2, 30000);
+      }
+    }
+    recovering = false;
+    if (!alive) return;
+    msg.replaceChildren(h("div", {}, h("h2", {}, "La lecture s'est interrompue"), why && h("p", {}, why),
+      h("p", {}, h("button", { class: "btn primary", type: "button", onclick: () => { lastPos = pos; recover(); } }, `Réessayer à ${fmtClock(pos)}`))));
+  }
+
+  try {
+    const start = await attach(null);
+    lastPos = start;
+    if (start > 30) { restart.hidden = false; toast(`Reprise à ${fmtClock(start)}`); }
   } catch (e) {
     msg.replaceChildren(h("div", {}, h("h2", {}, "Lecture impossible"), h("p", {}, e.message), h("p", {}, h("a", { class: "btn", href: "#/" }, "Retour au catalogue"))));
     return;
   }
-  title.textContent = session.title || "Lecture";
-  document.title = `${session.title} — Media Mesh`;
-  info.textContent = `${MODE_LABEL[session.mode]}${session.profile && session.mode === "transcode" ? ` ${session.profile.replace("h264-", "")}` : ""} · ${session.node_name}`;
-  const start = Number(params.get("from")) || session.resume_position_sec || 0;
 
-  if (session.hls_url) {
-    if (window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({ startPosition: start, maxBufferLength: 30 });
-      hls.loadSource(session.hls_url);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-        else msg.replaceChildren(h("div", {}, h("h2", {}, "La lecture s'est interrompue"), h("p", {}, "Relance la lecture depuis la fiche.")));
-      });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = session.hls_url;  // Safari : HLS natif
-      video.addEventListener("loadedmetadata", () => { if (start) video.currentTime = start; }, { once: true });
-    }
-  } else {
-    video.src = session.direct_url;
-    video.addEventListener("loadedmetadata", () => { if (start) video.currentTime = start; }, { once: true });
-  }
-  if (start > 30) { restart.hidden = false; toast(`Reprise à ${fmtClock(start)}`); }
-  video.addEventListener("playing", () => { msg.replaceChildren(); wake(); });
-  video.addEventListener("waiting", () => msg.replaceChildren(h("div", {}, h("div", { class: "spinner" }))));
-  video.addEventListener("pause", ping);
+  video.addEventListener("playing", () => {
+    if (holdFor !== null) { video.pause(); return; }  // pas encore à la bonne position
+    everPlayed = true; clearTimeout(stallTimer); msg.replaceChildren(); wake(); });
+  video.addEventListener("timeupdate", () => { if (video.currentTime && holdFor === null) lastPos = video.currentTime; });
+  const atEdge = () => live && video.duration - video.currentTime < 1;
+  const buffered = () => { const b = video.buffered, t = video.currentTime; for (let i = 0; i < b.length; i++) if (b.start(i) <= t && t < b.end(i) - 0.5) return true; return false; };
+  const edgeHold = () => {
+    if (holdFor !== null || recovering) return;
+    if (atEdge()) { edgeWait = true; waitMsg("Préparation de la suite…"); }
+    else if (everPlayed && !buffered()) waitMsg("Connexion au serveur…");  // arrêt faute de données, pas un clic
+  };
+  video.addEventListener("ended", edgeHold);
+  video.addEventListener("durationchange", () => {
+    if (edgeWait && video.duration - video.currentTime > 2) { edgeWait = false; msg.replaceChildren(); video.play().catch(() => {}); }
+  });
+  video.addEventListener("waiting", () => {
+    msg.replaceChildren(h("div", {}, h("div", { class: "spinner" })));
+    clearTimeout(stallTimer);
+    // Au bout de ce que ffmpeg a produit, relancer la session recommencerait le remux : on patiente plus.
+    stallTimer = setTimeout(() => { if (!video.paused) recover(); }, atEdge() ? 120000 : STALL_MS);
+  });
+  video.addEventListener("pause", () => { clearTimeout(stallTimer); edgeHold(); ping(); });
   video.addEventListener("error", () => {
-    if (!hls) msg.replaceChildren(h("div", {}, h("h2", {}, "Ce navigateur ne lit pas ce fichier"), h("p", {}, "Essaie « Ouvrir dans VLC » depuis la fiche.")));
+    if (hls || recovering || !alive || !video.error) return;
+    if (everPlayed || video.error.code === video.error.MEDIA_ERR_NETWORK) recover();
+    else msg.replaceChildren(h("div", {}, h("h2", {}, "Ce navigateur ne lit pas ce fichier"), h("p", {}, "Essaie « Ouvrir dans VLC » depuis la fiche.")));
   });
   pingTimer = setInterval(ping, 30000);
   video.play().catch(() => msg.replaceChildren(h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => video.play() }, "▶ Lancer la lecture"))));
