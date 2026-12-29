@@ -314,6 +314,12 @@ def test_remove_node_cleans_catalogue_and_blocks_sync(client):
     assert b.post("/agent/v1/sync/begin", {}).status_code == 403
     assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]
     assert client.delete("/api/v1/admin/nodes/inconnu", headers={"Authorization": "Bearer admin"}).status_code == 404
+    # Supervision : un serveur retiré ne compte plus (ni « hors ligne », ni dans les séries par serveur).
+    from app.metrics import DatabaseCollector
+
+    fams = {f.name: f for f in DatabaseCollector().collect()}
+    assert sum(s.value for s in fams["mesh_nodes"].samples) == 1
+    assert [s.labels["node"] for s in fams["mesh_node_sources"].samples] == ["Agent Un"]
 
 
 def test_declared_tailnet_address_is_used_only_in_tailnet_ranges(client):

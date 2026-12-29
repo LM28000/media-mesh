@@ -29,7 +29,7 @@ class DatabaseCollector:
         try:
             nodes = GaugeMetricFamily("mesh_nodes", "Nœuds par état", labels=["status"])
             for status in ("online", "degraded", "offline"):
-                n = conn.execute("SELECT COUNT(*) FROM nodes WHERE status = ?", (status,)).fetchone()[0]
+                n = conn.execute("SELECT COUNT(*) FROM nodes WHERE enabled = 1 AND status = ?", (status,)).fetchone()[0]
                 nodes.add_metric([status], n)
             yield nodes
 
@@ -37,7 +37,7 @@ class DatabaseCollector:
             node_src = GaugeMetricFamily("mesh_node_sources", "Fichiers présents par nœud", labels=["node"])
             for r in conn.execute(
                 "SELECT n.name, n.active_transcodes, "
-                "(SELECT COUNT(*) FROM sources s WHERE s.node_id = n.id AND s.present = 1) AS sources FROM nodes n"
+                "(SELECT COUNT(*) FROM sources s WHERE s.node_id = n.id AND s.present = 1) AS sources FROM nodes n WHERE n.enabled = 1"  # nœuds retirés : plus suivis
             ):
                 node_tc.add_metric([r["name"]], r["active_transcodes"])
                 node_src.add_metric([r["name"]], r["sources"])
