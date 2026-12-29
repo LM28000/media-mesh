@@ -227,3 +227,62 @@ A0 et A1 peuvent avancer en parallèle (le prototype n'a pas besoin de la nouvel
 | TV | **Android TV oui** (navigation au focus dès A1 dans la mise en page) ; Apple TV non |
 | Visuel | Organisation de la piste A (Salle obscure) préférée, à creuser avant les écrans de A1 |
 | Téléchargements hors ligne | Pas encore tranché : par défaut, réglage par serveur membre (proposé) |
+
+## 12. Prototype A1 : media_kit ou fvp (2026-12-29)
+
+Banc : `app/banc_lecteur` (app de mesure), `app/packages/mesh_player` (interface `MeshPlayer` et ses deux moteurs),
+médias synthétiques générés par `testdata/banc-lecteur.sh` et servis en HTTP sur le réseau local (requêtes `Range`).
+Six cas : MP4 H.264/AAC, MKV multipistes (AC3 5.1 + AAC, SRT + ASS intégrés, SRT externe), HEVC 10 bits/EAC3,
+HEVC 10 bits 2160p à 20 Mb/s, AV1, HLS fMP4. Pour chacun : première image, lecture d'une seconde, saut à 60 %,
+changement de piste audio et de sous-titres, captures d'écran.
+
+**Mesures** (première image / saut, en ms ; « ✗ » = saut non abouti en 15 s) :
+
+| Cas | macOS media_kit | macOS fvp | Android* media_kit | Android* fvp |
+|---|---|---|---|---|
+| MP4 H.264 | 780 / 1783 | 1001 / 358 | 851 / 723 | 1200 / 869 |
+| MKV multipistes | 297 / 2288 | 602 / 759 | 394 / 1498 | 1001 / 1481 |
+| HEVC 10 bits | 222 / 1714 | 258 / 517 | 663 / 2267 | 1200 / 1482 |
+| HEVC 10 bits 4K | 560 / 11025 | 802 / 10985 | 2376 / 5347 | 1400 / 6389 |
+| AV1 | 388 / 2546 | 1001 / 744 | 785 / 307 | **bloqué** (voir plus bas) |
+| HLS fMP4 | 1787 / **✗** | 1601 / 1987 | 3024 / **✗** | 2153 / 3285 |
+
+\* Émulateur Android 16 (arm64) : décodage logiciel pour les deux moteurs, chiffres indicatifs seulement. Le saut 4K
+lent vient surtout du fichier (une image clé toutes les 10 s).
+
+**Constats** :
+- **Sauts** : fvp saute 2 à 5 fois plus vite sur macOS. media_kit échoue à sauter en HLS sur les deux plateformes
+  (la position change, l'image reste figée) : bloquant, car le repli remux/transcodage de la gateway est en HLS.
+- **Décodage matériel** : les deux utilisent VideoToolbox sur macOS ; fvp décode aussi l'AV1 en matériel sur Apple
+  M4, media_kit en logiciel (dav1d). Avec l'API bas niveau de fvp, il faut donner soi-même la liste des décodeurs
+  (fait dans `FvpMeshPlayer`).
+- **Pistes et sous-titres** : équivalents. Changement de piste audio, SRT et ASS intégrés, SRT externe affichés par
+  les deux, styles ASS identiques (libass des deux côtés). Sur Android, libass de fvp trouve une police sans rien
+  ajouter.
+- **Affichage sur émulateur Android** : media_kit passe en rendu logiciel et n'affiche **aucune image** (sortie
+  vidéo vide, alors que la position avance) ; fvp affiche l'image. À revérifier sur un vrai téléphone.
+- **Versions embarquées** : media_kit livre **mpv 0.36.0 et FFmpeg 6.0** (2023) sur toutes les plateformes ; fvp
+  livre libmdk 1.4.96, compilé le jour du test. media_kit n'a plus que des corrections ponctuelles depuis l'été 2026.
+- **Poids** (Android arm64) : environ 12 Mo pour chacun (libmpv seul / libmdk + FFmpeg + libass). APK de mesure avec
+  les deux : 41 Mo.
+- **Licence** : media_kit MIT, libmpv LGPL. libmdk est **fermé** mais gratuit pour les apps fvp, commerciales
+  comprises (clé incluse) : acceptable, à surveiller si l'auteur change ses conditions.
+
+**Pièges de fvp trouvés, et parades dans `FvpMeshPlayer`** :
+- certains appels natifs bloquent le thread principal (aucun délai Dart ne peut alors se déclencher) :
+  - `setMedia('', subtitle)` sans sous-titre externe chargé → blocage à la libération : appel évité ;
+  - saut avec le décodeur matériel de l'émulateur (goldfish) → décodeurs matériels désactivés sur émulateur, comme
+    le fait fvp lui-même, et saut borné à 10 s ;
+- **AV1 sur Android** : fvp n'embarque pas `libdav1d.so` (exclu par son CMake). Sans décodeur AV1 matériel, la
+  lecture bloque au lieu d'échouer. Parade pour A1 : embarquer `libdav1d.so` (fourni dans le SDK, environ 1 Mo) dans
+  `jniLibs`, et déclarer l'AV1 au profil de l'appareil seulement si un décodeur existe, pour que la gateway transcode
+  sinon.
+
+**Recommandation : fvp.** Il est le seul à sauter correctement en HLS, il saute plus vite, il est activement
+maintenu et embarque des bibliothèques à jour. Ses points faibles (moteur fermé, blocages natifs) sont contenus par
+l'interface `MeshPlayer` : media_kit reste branchable si besoin.
+
+**Reste à faire avant de clore A1** :
+- Windows : construction et lecture (CI GitHub Actions, puis un vrai PC) ;
+- un vrai téléphone Android (décodage matériel, AV1, affichage media_kit) ;
+- un fichier 4K avec des images clés toutes les 2 s, pour mesurer le saut sans l'effet du fichier.
