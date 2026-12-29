@@ -12,15 +12,17 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from .client import GatewayClient, GatewayError, GatewayUnavailable, signature
 from .config import Settings, get_settings
+from .hls import NAME_RE, HlsManager, SlotsFull, UnknownSession
 from .scanner import ScanAborted, scan
 from .sources import sha256_file
 from .state import State
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 SYNC_BATCH_SIZE = 500
 MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
@@ -39,6 +41,9 @@ class Agent:
         self.syncing = False
         self.hash_jobs: dict[str, asyncio.Task] = {}
         self.hash_lock = asyncio.Semaphore(1)  # un seul calcul à la fois : ne pas saturer les disques
+        self.hls = HlsManager(
+            settings.hls_tmp_dir, settings.max_transcode_slots, settings.max_remux_sessions, settings.transcode_threads
+        )
 
     # --- Enrôlement -----------------------------------------------------------------------
 
@@ -78,7 +83,7 @@ class Agent:
             "name": self.cfg.node_name,
             "agent_version": __version__,
             "api_port": self.cfg.api_port,
-            "active_transcodes": 0,
+            "active_transcodes": self.hls.active_transcodes,
             "max_transcode_slots": self.cfg.max_transcode_slots,
             "cpu_load": round(load, 3) if load is not None else None,
             "scan_state": self.scan_state,
@@ -174,7 +179,7 @@ class Agent:
 
     async def run(self) -> None:
         await self.ensure_enrolled()
-        await asyncio.gather(self.heartbeat_loop(), self.scan_loop())
+        await asyncio.gather(self.heartbeat_loop(), self.scan_loop(), self.hls.reap_loop())
 
 
 @asynccontextmanager
@@ -191,6 +196,7 @@ async def lifespan(app: FastAPI):
     task.add_done_callback(_on_done)
     yield
     task.cancel()
+    await agent.hls.shutdown()
     await agent.client.close()
 
 
@@ -247,6 +253,54 @@ async def serve_file(source_id: str):
 @app.post("/internal/v1/sources/{source_id}/sha256", dependencies=[Depends(require_gateway)])
 async def request_sha256(source_id: str) -> dict:
     return app.state.agent.sha256_status(source_id)
+
+
+class HlsIn(BaseModel):
+    source_id: str
+    mode: str  # remux | transcode
+    profile: str
+
+
+HLS_MEDIA_TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".m4s": "video/iso.segment", ".mp4": "video/mp4"}
+
+
+@app.post("/internal/v1/hls/{session_id}", dependencies=[Depends(require_gateway)])
+async def hls_create(session_id: str, body: HlsIn) -> dict:
+    agent: Agent = app.state.agent
+    if body.mode not in ("remux", "transcode"):
+        raise HTTPException(422, "mode inconnu")
+    row = agent.state.by_source_id(body.source_id)
+    if row is None:
+        raise HTTPException(404, "source inconnue")
+    try:
+        await agent.hls.create(session_id, body.source_id, row["abs_path"], json.loads(row["summary"]), body.mode, body.profile)
+    except SlotsFull as exc:
+        raise HTTPException(503, f"plus d'emplacement libre : {exc}") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"status": "ok", "active_transcodes": agent.hls.active_transcodes}
+
+
+@app.get("/internal/v1/hls/{session_id}/{name}", dependencies=[Depends(require_gateway)])
+async def hls_file(session_id: str, name: str):
+    agent: Agent = app.state.agent
+    if not NAME_RE.match(name):
+        raise HTTPException(404, "fichier HLS inconnu")
+    try:
+        if name == "index.m3u8":
+            text = await agent.hls.playlist(session_id)
+            return PlainTextResponse(text, media_type=HLS_MEDIA_TYPES[".m3u8"], headers={"cache-control": "no-cache"})
+        path = await agent.hls.segment(session_id, name)
+    except UnknownSession:
+        return JSONResponse({"detail": "session inconnue", "code": "unknown_session"}, status_code=404)
+    except (TimeoutError, FileNotFoundError) as exc:
+        raise HTTPException(504, f"segment non produit à temps : {exc}") from None
+    return FileResponse(path, media_type=HLS_MEDIA_TYPES.get(path.suffix, "application/octet-stream"))
+
+
+@app.delete("/internal/v1/hls/{session_id}", status_code=204, dependencies=[Depends(require_gateway)])
+async def hls_close(session_id: str) -> None:
+    await app.state.agent.hls.close(session_id)
 
 
 @app.get("/internal/v1/health")

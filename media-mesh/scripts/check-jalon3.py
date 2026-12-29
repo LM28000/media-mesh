@@ -145,8 +145,8 @@ print("5. Profil navigateur")
 st, web = api("POST", f"/api/v1/items/{bbb}/play", {"player": "web"})
 check("Big Buck Bunny : la source MP4 H.264/AAC est choisie en direct", st == 200 and web["mode"] == "direct" and web["node_name"] == "Agent Un")
 st, err = api("POST", f"/api/v1/items/{item_of('Sintel')}/play", {"player": "web"})
-check("Sintel (MKV + AC3) : remux nécessaire, refus explicite en attendant le Jalon 4",
-      st == 409 and err["detail"]["required_mode"] == "remux")
+check("Sintel (MKV + AC3) : remux HLS proposé (Jalon 4)", st == 200 and err["mode"] == "remux" and "hls_url" in err)
+api("DELETE", f"/api/v1/sessions/{err['session_id']}")
 
 print("6. Bascule de source à la lecture")
 subprocess.run([*COMPOSE, "stop", "agent-1"], check=True, capture_output=True)

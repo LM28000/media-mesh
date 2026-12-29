@@ -15,13 +15,16 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from . import agents, tokens
-from .db import connect
+from .db import connect, now
+from .playback import HLS_MODES, SESSION_IDLE_SEC, start_agent_session
 
 log = logging.getLogger("mesh.stream")
 router = APIRouter(include_in_schema=False)
 
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
 FORWARD_HEADERS = ("range", "if-range")
+HLS_NAME_RE = re.compile(r"^(index\.m3u8|init\.mp4|seg\d{5}\.(ts|m4s))$")
+ACTIVITY_THROTTLE_SEC = 60
 
 
 def _load(source_id: str, session_id: str) -> tuple[sqlite3.Row | None, sqlite3.Row | None]:
@@ -39,7 +42,17 @@ def _load(source_id: str, session_id: str) -> tuple[sqlite3.Row | None, sqlite3.
             """,
             (source_id,),
         ).fetchone()
-        session = conn.execute("SELECT ended_at FROM playback_sessions WHERE id = ?", (session_id,)).fetchone()
+        session = conn.execute(
+            "SELECT ended_at, last_activity, mode, profile FROM playback_sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        # Chaque requête de flux prouve que la lecture est active (mise à jour au plus une fois par minute).
+        # Jamais pour une session terminée ou déjà expirée : ce serait la ressusciter.
+        if (
+            session is not None
+            and session["ended_at"] is None
+            and now() - SESSION_IDLE_SEC <= session["last_activity"] < now() - ACTIVITY_THROTTLE_SEC
+        ):
+            conn.execute("UPDATE playback_sessions SET last_activity = ? WHERE id = ?", (now(), session_id))
         return src, session
     finally:
         conn.close()
@@ -54,20 +67,28 @@ def download_filename(src: sqlite3.Row) -> str:
     return re.sub(r'[\\/:*?"<>|]+', " ", name).strip() + ext
 
 
-@router.api_route("/s/{token}/file", methods=["GET", "HEAD"])
-async def stream_file(token: str, request: Request, dl: int = 0):
+async def _authorize(token: str) -> tuple[dict, sqlite3.Row]:
     try:
         claims = tokens.verify(token)
     except tokens.TokenError as exc:
         raise HTTPException(401, f"jeton de lecture refusé : {exc}") from None
     src, session = await asyncio.to_thread(_load, claims["src"], claims["sid"])
-    # Session absente (base reconstruite) : le jeton signé suffit. Session terminée : refus.
-    if session is not None and session["ended_at"] is not None:
-        raise HTTPException(401, "session de lecture terminée")
+    # Session absente (base reconstruite) : le jeton signé suffit. Terminée ou abandonnée : refus.
+    if session is not None:
+        if session["ended_at"] is not None:
+            raise HTTPException(401, "session de lecture terminée")
+        if session["last_activity"] < now() - SESSION_IDLE_SEC:
+            raise HTTPException(401, "session de lecture expirée, relancer la lecture")
     if src is None or not src["present"]:
         raise HTTPException(404, "fichier plus disponible")
     if src["status"] != "online" or not src["enabled"]:
         raise HTTPException(503, "serveur source hors ligne, relancer la lecture pour changer de source")
+    return claims, src
+
+
+@router.api_route("/s/{token}/file", methods=["GET", "HEAD"])
+async def stream_file(token: str, request: Request, dl: int = 0):
+    claims, src = await _authorize(token)
 
     path = f"/internal/v1/sources/{src['id']}/file"
     headers = agents.signed_headers(src["node_id"], request.method, path)
@@ -93,3 +114,38 @@ async def stream_file(token: str, request: Request, dl: int = 0):
     return StreamingResponse(
         upstream.aiter_raw(), status_code=upstream.status_code, headers=out, background=BackgroundTask(upstream.aclose)
     )
+
+
+@router.get("/s/{token}/hls/{name}")
+async def stream_hls(token: str, name: str):
+    """Playlist et segments HLS (remux / transcodage) produits par l'agent."""
+    if not HLS_NAME_RE.match(name):
+        raise HTTPException(404, "fichier HLS inconnu")
+    claims, src = await _authorize(token)
+    if claims.get("m") not in HLS_MODES or not claims.get("p"):
+        raise HTTPException(400, "cette session n'est pas une lecture HLS")
+    path = f"/internal/v1/hls/{claims['sid']}/{name}"
+    client = agents.client()
+
+    async def fetch() -> httpx.Response:
+        req = client.build_request("GET", agents.url(src, path), headers=agents.signed_headers(src["node_id"], "GET", path))
+        return await client.send(req, stream=True)
+
+    try:
+        upstream = await fetch()
+        if upstream.status_code == 404 and b"unknown_session" in await upstream.aread():
+            # L'agent a fermé la session (pause prolongée, redémarrage) : on la recrée et on réessaie.
+            await upstream.aclose()
+            log.info("session HLS %s recréée sur l'agent", claims["sid"])
+            if not await start_agent_session(src, src["node_id"], claims["sid"], src["id"], claims["m"], claims["p"]):
+                raise HTTPException(503, "plus d'emplacement de transcodage libre sur le serveur source")
+            upstream = await fetch()
+    except httpx.HTTPError as exc:
+        log.warning("agent injoignable pour la session HLS %s : %s", claims["sid"], exc)
+        raise HTTPException(502, "serveur source injoignable") from None
+    if upstream.status_code != 200:
+        await upstream.aclose()
+        raise HTTPException(504 if upstream.status_code == 504 else 502, "segment indisponible sur le serveur source")
+    out = {k: upstream.headers[k] for k in ("content-type", "content-length") if k in upstream.headers}
+    out["cache-control"] = "no-cache" if name.endswith(".m3u8") else "private, max-age=3600"
+    return StreamingResponse(upstream.aiter_raw(), status_code=200, headers=out, background=BackgroundTask(upstream.aclose))

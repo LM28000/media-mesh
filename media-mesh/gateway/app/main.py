@@ -15,7 +15,7 @@ from . import agents, catalog, metadata, playback, presence, stream, sync
 from .auth import hash_token, require_admin
 from .db import connect, init_db, now
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(presence.presence_loop()),
         asyncio.create_task(presence.probe_loop()),
         asyncio.create_task(metadata.enrichment_loop()),
+        asyncio.create_task(playback.session_reaper_loop()),
     ]
     yield
     for t in tasks:

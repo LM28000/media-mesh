@@ -270,14 +270,14 @@ Le jeton est placé **dans le chemin** (`/s/<token>/…`). Ainsi, les segments H
 | `GET /s/<token>/hls/master.m3u8` et `…/hls/*.ts\|*.m4s` | Flux HLS produit par l'agent (remux ou transcodage). |
 | `GET /s/<token>/sub/<idx>.vtt` | Sous-titre texte converti en WebVTT. |
 
-Jeton : signé par HMAC et lié au `session_id`. Durée de vie de **15 min**, prolongée par chaque `ping`. Pour VLC et mpv, qui n'envoient pas de ping, le jeton dure **12 h** et reste révocable via la session. Les journaux du proxy masquent le segment `/s/<token>/`.
+Jeton : signé par HMAC et lié au `session_id`, durée de vie de **12 h** pour tous les lecteurs. *(Révisé au Jalon 4 : un lecteur `<video>` ou hls.js garde l'URL d'origine pendant toute la lecture, un jeton de 15 min renouvelé par ping aurait coupé les films.)* La protection vient de la session : terminée (`DELETE`) ou **inactive depuis 3 h** (aucune requête de flux ni ping), ses jetons sont refusés. Les journaux du proxy masquent le segment `/s/<token>/`.
 
 ### D. Gateway → Agent (réseau privé, requête signée par HMAC, durée de vie de 60 s)
 
 | Endpoint | Rôle |
 |---|---|
 | `GET /internal/v1/sources/{id}/file` | Fichier brut avec Range. L'agent retrouve le chemin dans **son propre index** : il ne reçoit jamais de chemin de la gateway et reste confiné à ses racines de bibliothèque. |
-| `GET /internal/v1/sources/{id}/hls/{profile}/…` | Lance ou réutilise une session ffmpeg. `profile` : `remux` (vidéo copiée, audio converti en AAC si nécessaire) ou `h264-1080`, `h264-720`. Session arrêtée après 60 s d'inactivité. |
+| `POST /internal/v1/hls/{session}` · `GET /internal/v1/hls/{session}/{fichier}` · `DELETE …` | Session ffmpeg liée à la session de lecture. `profile` : `remux` (vidéo copiée, audio converti en AAC si nécessaire ; segments fMP4 pour le HEVC) ou `h264-1080`, `h264-720`. **Transcodage : playlist VOD complète générée d'avance, segments de 4 s à images clés forcées ; un segment demandé loin de la position de ffmpeg le relance à cet endroit, donc l'avance rapide fonctionne partout.** Arrêt après 60 s (transcodage) ou 120 s (remux) d'inactivité ; la gateway recrée la session si le lecteur revient. Plus d'emplacement libre → `503`, la gateway essaie une autre source. |
 | `GET /internal/v1/sources/{id}/sub/{idx}.vtt` | Extraction ou conversion d'un sous-titre texte. |
 | `GET /internal/v1/health` | Sonde de joignabilité. |
 
@@ -437,7 +437,7 @@ media-mesh/
 | **1** ✅ | **Infrastructure de dev, catalogue films et séries** | `docker compose -f docker-compose.dev.yml up` → 2 agents `online` ; `GET /api/v1/titles` liste les films **et** une série avec ses épisodes, identifiés dans TMDB ; un même film présent sur les 2 agents (deux fichiers différents) n'apparaît **qu'une fois**, avec 2 sources. |
 | **2** ✅ | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. *Ajouté : la gateway retrouve ses agents seule après une coupure, et reconstruit son catalogue après la perte de sa base (`scripts/check-jalon2.py`).* |
 | **3** ✅ | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
-| **4** | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
+| **4** ✅ | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
 | **5** | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. |
 | **6** | **Règles d'accès et premier serveur externe** | Politique Headscale appliquée (le serveur du membre ne peut joindre que `gateway:8788`, à vérifier avec `nc`) ; son contenu apparaît dans le catalogue et se lit à distance. |
 

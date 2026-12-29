@@ -26,6 +26,9 @@ class Settings:
     scan_interval_sec: int
     probe_workers: int
     max_transcode_slots: int
+    max_remux_sessions: int
+    transcode_threads: int
+    hls_tmp_dir: str
 
 
 def parse_libraries(raw: str) -> tuple[Library, ...]:
@@ -65,4 +68,7 @@ def get_settings() -> Settings:
         scan_interval_sec=int(os.environ.get("MESH_SCAN_INTERVAL_SEC", "1800")),
         probe_workers=int(os.environ.get("MESH_PROBE_WORKERS", "4")),
         max_transcode_slots=int(os.environ.get("MESH_MAX_TRANSCODE_SLOTS", "1")),
+        max_remux_sessions=int(os.environ.get("MESH_MAX_REMUX_SESSIONS", "4")),
+        transcode_threads=int(os.environ.get("MESH_TRANSCODE_THREADS", "0")),  # 0 = automatique
+        hls_tmp_dir=os.environ.get("MESH_HLS_TMP_DIR", "/tmp/mesh-hls"),
     )

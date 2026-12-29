@@ -11,6 +11,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 ./scripts/check-jalon1.sh                               # critères du Jalon 1
 ./scripts/check-jalon2.py                               # pannes : agent, gateway, perte de la base
 ./scripts/check-jalon3.py                               # lecture directe, Range, reprise, SHA-256
+./scripts/check-jalon4.py                               # remux / transcodage HLS, emplacements, arrêt de ffmpeg
 curl -s 127.0.0.1:18788/api/v1/titles | python3 -m json.tool
 ```
 
@@ -35,6 +36,7 @@ cd agent   && uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --wit
 | `POST /api/v1/sessions/{id}/ping` · `DELETE /api/v1/sessions/{id}` | Position de lecture et renouvellement du jeton · fin de session |
 | `GET /api/v1/sources/{id}/integrity` | SHA-256 du fichier (calculé à la demande par l'agent) |
 | `GET\|HEAD /s/{jeton}/file[?dl=1]` | Flux relayé vers l'agent, `Range` transmis tel quel |
+| `GET /s/{jeton}/hls/index.m3u8` (+ segments) | Remux / transcodage HLS (renvoyé par `/play` en `hls_url`) |
 | `POST /api/v1/admin/join-tokens` | Jeton d'enrôlement d'un nouveau serveur (Bearer admin) |
 | `POST /agent/v1/{enroll,heartbeat,sync/begin,sync/batch,sync/commit}` | Agents (signature HMAC) |
 

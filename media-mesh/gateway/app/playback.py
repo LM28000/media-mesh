@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 import uuid
@@ -22,9 +23,14 @@ log = logging.getLogger("mesh.playback")
 router = APIRouter(prefix="/api/v1", tags=["lecture"])
 
 MODE_RANK = {"direct": 0, "remux": 1, "transcode": 2}
-IMPLEMENTED_MODES = {"direct"}  # remux et transcode : Jalon 4
-TOKEN_TTL_SEC = {"web": 15 * 60, "external": 12 * 3600, "download": 12 * 3600}
+HLS_MODES = {"remux", "transcode"}
+# Les lecteurs (<video>, hls.js, VLC) gardent l'URL d'origine pendant toute la lecture : le jeton doit
+# durer au moins un film. La protection vient de la session : terminée, ou inactive depuis
+# SESSION_IDLE_SEC, ses jetons sont refusés.
+TOKEN_TTL_SEC = 12 * 3600
+SESSION_IDLE_SEC = 3 * 3600
 COMPLETED_RATIO = 0.92
+LOW_BANDWIDTH_KBPS = 6000
 
 
 class PlayIn(BaseModel):
@@ -40,12 +46,12 @@ class PingIn(BaseModel):
     position_sec: int | None = Field(default=None, ge=0)
 
 
-def default_audio(tracks: list[sqlite3.Row]) -> sqlite3.Row | None:
+def default_audio(tracks: list) -> dict | sqlite3.Row | None:
     audio = [t for t in tracks if t["kind"] == "audio"]
     return next((t for t in audio if t["is_default"]), audio[0] if audio else None)
 
 
-def decide_mode(src: sqlite3.Row | dict, tracks: list[sqlite3.Row], profile: PlayIn) -> str:
+def decide_mode(src: sqlite3.Row | dict, tracks: list, profile: PlayIn) -> str:
     """direct : le client lit le fichier tel quel ; remux : changer de conteneur / convertir l'audio ;
     transcode : réencoder la vidéo."""
     if profile.download or profile.player == "external":
@@ -62,13 +68,20 @@ def decide_mode(src: sqlite3.Row | dict, tracks: list[sqlite3.Row], profile: Pla
     return "transcode"
 
 
+def transcode_profile(src: sqlite3.Row | dict, body: PlayIn) -> str:
+    if (body.max_kbps and body.max_kbps < LOW_BANDWIDTH_KBPS) or (src["height"] or 0) <= 720:
+        return "h264-720"
+    return "h264-1080"
+
+
 def _load_candidates(item_id: str) -> tuple[sqlite3.Row | None, list[sqlite3.Row], dict[str, list[sqlite3.Row]]]:
     conn = connect()
     try:
         item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
         rows = conn.execute(
             """
-            SELECT s.*, n.name AS node_name, n.overlay_host, n.api_port, n.upload_mbps
+            SELECT s.*, n.name AS node_name, n.overlay_host, n.api_port, n.upload_mbps,
+                   n.active_transcodes, n.max_transcode_slots
             FROM sources s JOIN nodes n ON n.id = s.node_id
             WHERE s.item_id = ? AND s.present = 1 AND n.status = 'online' AND n.enabled = 1
               AND n.overlay_host IS NOT NULL
@@ -93,9 +106,32 @@ def _record_probe_failure(node_id: str) -> None:
         conn.close()
 
 
-def _urls(request: Request, token: str) -> dict:
+def _urls(request: Request, token: str, mode: str) -> dict:
     base = get_settings().public_stream_url or str(request.base_url).rstrip("/")
-    return {"direct_url": f"{base}/s/{token}/file", "download_url": f"{base}/s/{token}/file?dl=1"}
+    urls = {"direct_url": f"{base}/s/{token}/file", "download_url": f"{base}/s/{token}/file?dl=1"}
+    if mode in HLS_MODES:
+        urls["hls_url"] = f"{base}/s/{token}/hls/index.m3u8"
+    return urls
+
+
+async def start_agent_session(node: sqlite3.Row | dict, node_id: str, session_id: str, source_id: str, mode: str, profile: str) -> bool:
+    """Demande à l'agent de préparer la session HLS. False si plus d'emplacement libre (503)."""
+    path = f"/internal/v1/hls/{session_id}"
+    body = json.dumps({"source_id": source_id, "mode": mode, "profile": profile}).encode()
+    headers = {"content-type": "application/json", **agents.signed_headers(node_id, "POST", path, body)}
+    r = await agents.client().post(agents.url(node, path), content=body, headers=headers)
+    if r.status_code == 503:
+        return False
+    r.raise_for_status()
+    return True
+
+
+async def stop_agent_session(node: sqlite3.Row | dict, node_id: str, session_id: str) -> None:
+    path = f"/internal/v1/hls/{session_id}"
+    try:
+        await agents.client().delete(agents.url(node, path), headers=agents.signed_headers(node_id, "DELETE", path))
+    except httpx.HTTPError as exc:
+        log.info("fermeture de la session %s sur l'agent impossible : %s", session_id, exc)
 
 
 @router.post("/items/{item_id}/play")
@@ -106,62 +142,67 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
     if not rows:
         raise HTTPException(503, "aucune source en ligne pour cet élément")
 
-    ranked = sorted(
-        ((decide_mode(r, tracks.get(r["id"], []), body), r) for r in rows),
-        key=lambda mr: (MODE_RANK[mr[0]], -(mr[1]["upload_mbps"] or 0), -(mr[1]["height"] or 0)),
-    )
-    chosen: tuple[str, sqlite3.Row] | None = None
-    needed_modes: set[str] = set()
+    def rank(mode_src: tuple[str, sqlite3.Row]) -> tuple:
+        mode, src = mode_src
+        busy = mode == "transcode" and src["active_transcodes"] >= src["max_transcode_slots"]
+        return (MODE_RANK[mode], busy, -(src["upload_mbps"] or 0), -(src["height"] or 0))
+
+    ranked = sorted(((decide_mode(r, tracks.get(r["id"], []), body), r) for r in rows), key=rank)
+    session_id = str(uuid.uuid4())
+    chosen: tuple[str, str | None, sqlite3.Row] | None = None
+    slots_full = False
     for mode, src in ranked:
-        if mode not in IMPLEMENTED_MODES:
-            needed_modes.add(mode)
+        if not await probe_node(agents.client(), src["overlay_host"], src["api_port"]):
+            log.warning("source %s : nœud %r injoignable, essai suivant", src["id"], src["node_name"])
+            await asyncio.to_thread(_record_probe_failure, src["node_id"])
             continue
-        if await probe_node(agents.client(), src["overlay_host"], src["api_port"]):
-            chosen = (mode, src)
-            break
-        log.warning("source %s : nœud %r injoignable, essai suivant", src["id"], src["node_name"])
-        await asyncio.to_thread(_record_probe_failure, src["node_id"])
+        profile = None
+        if mode in HLS_MODES:
+            profile = "remux" if mode == "remux" else transcode_profile(src, body)
+            try:
+                if not await start_agent_session(src, src["node_id"], session_id, src["id"], mode, profile):
+                    log.info("nœud %r : plus d'emplacement pour %s, essai suivant", src["node_name"], mode)
+                    slots_full = True
+                    continue
+            except httpx.HTTPError as exc:
+                log.warning("nœud %r : session %s refusée (%s), essai suivant", src["node_name"], mode, exc)
+                continue
+        chosen = (mode, profile, src)
+        break
     if chosen is None:
-        if needed_modes:
-            best = min(needed_modes, key=MODE_RANK.__getitem__)
-            raise HTTPException(
-                409,
-                {
-                    "message": f"lecture navigateur impossible sans {best} (disponible au Jalon 4) ; "
-                    "utiliser player=external (VLC/mpv) ou le téléchargement",
-                    "required_mode": best,
-                },
-            )
+        if slots_full:
+            raise HTTPException(503, "tous les emplacements de transcodage sont occupés, réessayer dans quelques minutes")
         raise HTTPException(503, "aucune source joignable pour cet élément")
 
-    mode, src = chosen
+    mode, profile, src = chosen
     session_mode = "download" if body.download else mode
     player = "download" if body.download else body.player
-    session_id = str(uuid.uuid4())
     ts = now()
 
     def _create() -> None:
         conn = connect()
         try:
             conn.execute(
-                "INSERT INTO playback_sessions(id, user_id, source_id, item_id, mode, player, est_kbps, started_at, last_activity) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (session_id, user["id"], src["id"], item_id, session_mode, player, src["bitrate_kbps"] or 0, ts, ts),
+                "INSERT INTO playback_sessions(id, user_id, source_id, item_id, mode, player, profile, est_kbps, "
+                "started_at, last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (session_id, user["id"], src["id"], item_id, session_mode, player, profile, src["bitrate_kbps"] or 0, ts, ts),
             )
         finally:
             conn.close()
 
     await asyncio.to_thread(_create)
-    token, exp = tokens.issue(session_id, src["id"], session_mode, TOKEN_TTL_SEC[player])
-    log.info("lecture %s : source %s sur %r (%s)", session_id, src["id"], src["node_name"], session_mode)
+    token, exp = tokens.issue(session_id, src["id"], session_mode, TOKEN_TTL_SEC, profile)
+    log.info("lecture %s : source %s sur %r (%s %s)", session_id, src["id"], src["node_name"], session_mode, profile or "")
     return {
         "session_id": session_id,
         "mode": session_mode,
+        "profile": profile,
         "node_name": src["node_name"],
         "source_id": src["id"],
+        "duration_sec": item["duration_sec"],
         "expires_at": exp,
         "alternatives": len(rows) - 1,
-        **_urls(request, token),
+        **_urls(request, token, session_mode),
     }
 
 
@@ -182,7 +223,7 @@ def ping(
     user: sqlite3.Row = Depends(current_user),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict:
-    """Signal du lecteur (toutes les 30 s) : enregistre la position et renouvelle le jeton."""
+    """Signal du lecteur (toutes les 30 s) : garde la session active et enregistre la position."""
     with transaction(conn):
         s = _get_session(conn, session_id, user["id"])
         ts = now()
@@ -197,15 +238,57 @@ def ping(
                 "completed = excluded.completed, updated_at = excluded.updated_at",
                 (user["id"], s["item_id"], body.position_sec, completed, ts),
             )
-    token, exp = tokens.issue(session_id, s["source_id"], s["mode"], TOKEN_TTL_SEC.get(s["player"], 15 * 60))
-    return {"session_id": session_id, "expires_at": exp, **_urls(request, token)}
+    token, exp = tokens.issue(session_id, s["source_id"], s["mode"], TOKEN_TTL_SEC, s["profile"])
+    return {"session_id": session_id, "expires_at": exp, **_urls(request, token, s["mode"])}
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
-def end_session(session_id: str, user: sqlite3.Row = Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)) -> None:
-    with transaction(conn):
-        _get_session(conn, session_id, user["id"])
-        conn.execute("UPDATE playback_sessions SET ended_at = ? WHERE id = ?", (now(), session_id))
+async def end_session(session_id: str, user: sqlite3.Row = Depends(current_user)) -> None:
+    def _end() -> sqlite3.Row | None:
+        conn = connect()
+        try:
+            with transaction(conn):
+                s = _get_session(conn, session_id, user["id"])
+                conn.execute("UPDATE playback_sessions SET ended_at = ? WHERE id = ?", (now(), session_id))
+                if s["mode"] not in HLS_MODES:
+                    return None
+                return conn.execute(
+                    "SELECT n.id AS node_id, n.overlay_host, n.api_port FROM sources s JOIN nodes n ON n.id = s.node_id "
+                    "WHERE s.id = ?",
+                    (s["source_id"],),
+                ).fetchone()
+        finally:
+            conn.close()
+
+    node = await asyncio.to_thread(_end)
+    if node is not None and node["overlay_host"]:
+        await stop_agent_session(node, node["node_id"], session_id)  # libère tout de suite l'emplacement
+
+
+def end_idle_sessions(conn: sqlite3.Connection, at: int | None = None) -> int:
+    limit = (at if at is not None else now()) - SESSION_IDLE_SEC
+    return conn.execute(
+        "UPDATE playback_sessions SET ended_at = ? WHERE ended_at IS NULL AND last_activity < ?",
+        (at if at is not None else now(), limit),
+    ).rowcount
+
+
+async def session_reaper_loop() -> None:
+    def _tick() -> int:
+        conn = connect()
+        try:
+            return end_idle_sessions(conn)
+        finally:
+            conn.close()
+
+    while True:
+        try:
+            ended = await asyncio.to_thread(_tick)
+            if ended:
+                log.info("%d session(s) de lecture inactive(s) terminée(s)", ended)
+        except Exception:
+            log.exception("échec du nettoyage des sessions")
+        await asyncio.sleep(60)
 
 
 @router.get("/sources/{source_id}/integrity")

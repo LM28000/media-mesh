@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 from tests.test_gateway import MASTER, Agent, movie
 
 FILE = bytes(range(256)) * 4096  # 1 Mio de contenu déterministe
+PLAYLIST = "#EXTM3U\n#EXTINF:4.000,\nseg00000.ts\n#EXT-X-ENDLIST\n"
+STATE: dict = {}
 
 
 async def _chunks(data: bytes, size: int = 65536):
@@ -26,9 +28,26 @@ def fake_agent(seen: list):
             return httpx.Response(200, json={"status": "ok"})
         node_id = request.headers.get("x-node-under-test")
         ts = int(request.headers["x-mesh-ts"])
-        expected = signature(node_secret(node_id), request.method, request.url.path, ts, b"")
+        expected = signature(node_secret(node_id), request.method, request.url.path, ts, request.content)
         if request.headers["x-mesh-signature"] != expected:
             return httpx.Response(401)
+        parts = request.url.path.split("/")
+        if parts[3:4] == ["hls"]:
+            sid = parts[4]
+            if request.method == "POST":
+                if STATE["slots_full"]:
+                    return httpx.Response(503, json={"detail": "plein"})
+                STATE["hls_sessions"].add(sid)
+                STATE["created"].append(json.loads(request.content))
+                return httpx.Response(200, json={"status": "ok"})
+            if request.method == "DELETE":
+                STATE["hls_sessions"].discard(sid)
+                return httpx.Response(204)
+            if sid not in STATE["hls_sessions"]:
+                return httpx.Response(404, json={"detail": "session inconnue", "code": "unknown_session"})
+            if parts[5] == "index.m3u8":
+                return httpx.Response(200, content=_chunks(PLAYLIST.encode()), headers={"content-type": "application/vnd.apple.mpegurl"})
+            return httpx.Response(200, content=_chunks(b"TS" * 100), headers={"content-type": "video/mp2t"})
         rng = request.headers.get("range")
         if rng:
             start, end = rng.removeprefix("bytes=").split("-")
@@ -67,6 +86,8 @@ def env(tmp_path, monkeypatch):
     from app.main import app
 
     seen: list = []
+    STATE.clear()
+    STATE.update(slots_full=False, hls_sessions=set(), created=[])
     with TestClient(app) as c:
         a = Agent(c, "A")
         a.heartbeat()
@@ -148,15 +169,78 @@ def test_ping_renews_token_and_records_progress(env):
     assert tuple(wp) == (590, 1)  # 590 s sur 600 : considéré comme vu
 
 
-def test_browser_needs_remux_for_mkv_ac3_but_external_player_is_direct(env):
-    c, a, _ = env
+def _sintel(c, a):
     f = movie("f/sintel.mkv", "Sintel", 2010)
     f["tracks"] = [{"kind": "audio", "idx": 1, "codec": "ac3", "channels": 6, "is_default": True}]
-    item_id = _sync_and_item(c, a, [f])
+    return _sync_and_item(c, a, [f])
+
+
+def test_browser_gets_remux_hls_for_mkv_ac3_but_external_player_is_direct(env):
+    c, a, _ = env
+    item_id = _sintel(c, a)
     r = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"})
-    assert r.status_code == 409 and r.json()["detail"]["required_mode"] == "remux"
+    assert r.status_code == 200, r.text
+    play = r.json()
+    assert play["mode"] == "remux" and play["profile"] == "remux"
+    assert STATE["created"][-1]["mode"] == "remux"
+    r = c.get(play["hls_url"].replace("http://testserver", ""))
+    assert r.status_code == 200 and "seg00000.ts" in r.text and r.headers["cache-control"] == "no-cache"
+    seg = c.get(play["hls_url"].replace("http://testserver", "").replace("index.m3u8", "seg00000.ts"))
+    assert seg.status_code == 200 and seg.content.startswith(b"TS")
+    assert c.get(play["hls_url"].replace("http://testserver", "").replace("index.m3u8", "../etc")).status_code == 404
     r = c.post(f"/api/v1/items/{item_id}/play", json={"player": "external"})
-    assert r.status_code == 200 and r.json()["mode"] == "direct"
+    assert r.status_code == 200 and r.json()["mode"] == "direct" and "hls_url" not in r.json()
+
+
+def test_hevc_is_transcoded_with_profile(env):
+    c, a, _ = env
+    f = movie("f/bbb.mkv", "Big Buck Bunny", 2008, 1920, 1080, "hevc")
+    item_id = _sync_and_item(c, a, [f])
+    play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"}).json()
+    assert play["mode"] == "transcode" and play["profile"] == "h264-1080"
+    low = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web", "max_kbps": 3000}).json()
+    assert low["profile"] == "h264-720"
+
+
+def test_slots_full_returns_503(env):
+    c, a, _ = env
+    item_id = _sync_and_item(c, a, [movie("f/bbb.mkv", "Big Buck Bunny", 2008, 1920, 1080, "hevc")])
+    STATE["slots_full"] = True
+    r = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"})
+    assert r.status_code == 503 and "emplacements" in r.json()["detail"]
+
+
+def test_hls_session_recreated_when_agent_forgot_it(env):
+    c, a, _ = env
+    play = c.post(f"/api/v1/items/{_sintel(c, a)}/play", json={"player": "web"}).json()
+    STATE["hls_sessions"].clear()  # l'agent a fermé la session (pause prolongée)
+    r = c.get(play["hls_url"].replace("http://testserver", ""))
+    assert r.status_code == 200 and len(STATE["created"]) == 2
+
+
+def test_end_session_frees_agent_slot(env):
+    c, a, _ = env
+    play = c.post(f"/api/v1/items/{_sintel(c, a)}/play", json={"player": "web"}).json()
+    assert play["session_id"] in STATE["hls_sessions"]
+    assert c.delete(f"/api/v1/sessions/{play['session_id']}").status_code == 204
+    assert play["session_id"] not in STATE["hls_sessions"]
+    assert c.get(play["hls_url"].replace("http://testserver", "")).status_code == 401
+
+
+def test_idle_session_token_refused(env):
+    c, a, _ = env
+    play = c.post(f"/api/v1/items/{_sync_and_item(c, a, [mp4()])}/play", json={}).json()
+    from app.db import connect
+
+    conn = connect()
+    conn.execute("UPDATE playback_sessions SET last_activity = last_activity - 4 * 3600")
+    conn.close()
+    assert c.get(play["direct_url"].replace("http://testserver", ""), headers={"Range": "bytes=0-1"}).status_code == 401
+    from app.playback import end_idle_sessions
+
+    conn = connect()
+    assert end_idle_sessions(conn) == 1
+    conn.close()
 
 
 def test_play_prefers_direct_source_over_remux(env):
@@ -168,7 +252,7 @@ def test_play_prefers_direct_source_over_remux(env):
     t = c.get("/api/v1/titles").json()["items"][0]
     item_id = c.get(f"/api/v1/titles/{t['id']}").json()["item_id"]
     play = c.post(f"/api/v1/items/{item_id}/play", json={"player": "web"}).json()
-    assert play["node_name"] == "B" and play["alternatives"] == 1
+    assert play["node_name"] == "B" and play["mode"] == "direct" and play["alternatives"] == 1
 
 
 def test_no_online_source(env):
