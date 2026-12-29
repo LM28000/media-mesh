@@ -396,7 +396,7 @@ def test_backup_snapshot_is_consistent_while_writer_holds_wal(client, tmp_path):
 # Les membres mettent à jour leur agent la nuit, après le hub : pendant cette fenêtre, et pour
 # ceux qui ont coupé la mise à jour automatique, la gateway parle encore à l'agent précédent.
 
-COMPAT = json.loads((__import__("pathlib").Path(__file__).parent / "compat" / "agent-0.5.json").read_text())
+COMPAT = json.loads((__import__("pathlib").Path(__file__).parent / "compat" / "agent-0.6.json").read_text())
 
 
 def test_gateway_accepts_previous_agent_payloads(client):
@@ -414,7 +414,7 @@ def test_gateway_accepts_previous_agent_payloads(client):
     assert a.full_sync([COMPAT["sync_record"]])
 
     listed = client.get("/api/v1/admin/nodes", headers={"Authorization": "Bearer admin"}).json()
-    assert [(n["name"], n["status"], n["agent_version"]) for n in listed] == [("Agent 0.5", "online", "0.5.0")]
+    assert [(n["name"], n["status"], n["agent_version"]) for n in listed] == [("Agent 0.6", "online", "0.6.0")]
     titles = client.get("/api/v1/titles").json()["items"]
     assert [(t["title"], t["available"]) for t in titles] == [("Sintel", True)]
 

@@ -1,10 +1,10 @@
 {
-  "_doc": "Contrat de l'agent N-1, figé à partir du code réel de l'agent 0.5.0 (dev, clip synthétique). La gateway N doit accepter ces requêtes telles quelles et n'appeler que ces routes. À regénérer à chaque nouvelle version mineure : voir docs/developpement.md « Compatibilité ».",
-  "agent_version": "0.5.0",
-  "enroll": {"join_token": "<jeton>", "name": "Agent 0.5"},
+  "_doc": "Contrat de l'agent N-1, figé à partir du code réel de l'agent 0.6.0 (tag v0.6.0 : mêmes champs et routes que la 0.5.0, relevée en dev sur un clip synthétique). La gateway N doit accepter ces requêtes telles quelles et n'appeler que ces routes. À regénérer à chaque nouvelle version mineure : voir docs/developpement.md « Compatibilité ».",
+  "agent_version": "0.6.0",
+  "enroll": {"join_token": "<jeton>", "name": "Agent 0.6"},
   "heartbeat": {
-    "name": "Agent 0.5",
-    "agent_version": "0.5.0",
+    "name": "Agent 0.6",
+    "agent_version": "0.6.0",
     "api_port": 8787,
     "active_transcodes": 0,
     "max_transcode_slots": 1,

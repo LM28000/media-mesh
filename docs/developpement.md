@@ -62,7 +62,7 @@ qui se connecte mais fonctionne mal).
 
 ### Compatibilité : la gateway N accepte l'agent N-1
 
-`gateway/tests/compat/agent-0.5.json` fige le contrat de l'agent précédent, relevé sur son code réel :
+`gateway/tests/compat/agent-0.6.json` fige le contrat de l'agent précédent, relevé sur son code réel :
 enrôlement, heartbeat, un enregistrement de synchronisation et la liste de ses routes `/internal/v1/…`. Deux tests
 l'utilisent : la gateway accepte ces requêtes telles quelles (le serveur est en ligne, le titre listé), et elle
 n'appelle aucune route que cet agent n'a pas. Un test échoue aussi si le contrat a la même version mineure que la

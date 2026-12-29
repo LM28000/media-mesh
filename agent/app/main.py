@@ -22,7 +22,7 @@ from .scanner import EXTERNAL_SUB_IDX_BASE, ScanAborted, external_subtitle_files
 from .sources import sha256_file
 from .state import State
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 SYNC_BATCH_SIZE = 500
 MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
