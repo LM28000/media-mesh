@@ -1,20 +1,32 @@
-// Politique Headscale pour le Jalon 6 (spec §7.1). BROUILLON : ne pas appliquer sans test.
-// Activer une politique coupe tout ce qui n'est pas autorisé ci-dessous.
+// Politique Headscale du Jalon 6 (spec §7.1).
+//   docker exec -i headscale headscale policy check -f /dev/stdin < headscale-acl.hujson
+//   docker exec -i headscale headscale policy set   -f /dev/stdin < headscale-acl.hujson
 //
-// Attention : un appareil tagué perd l'identité de son utilisateur. Une fois le serveur maison tagué
-// tag:mesh-gateway, il n'est plus couvert par la règle « admin@ » en tant que source : vérifier
-// qu'aucun de ses services n'a besoin d'initier une connexion vers tes autres appareils.
+// Principes :
+// - Tes appareils (utilisateur « admin ») gardent leurs accès : entre eux, et au LAN 192.168.0.0/24
+//   annoncé par le serveur debian (routeur de sous-réseau).
+// - Le serveur maison n'est PAS tagué : un appareil tagué perd l'identité de son utilisateur, et
+//   debian perdrait ses droits d'admin. On le désigne par son IP (alias « mesh-gateway »).
+// - Les serveurs des membres sont tagués tag:mesh-agent (clé d'enregistrement taguée). Ils ne joignent
+//   QUE la gateway sur 8788 : ni le LAN, ni tes appareils, ni les autres membres.
+// - Tes appareils ne joignent pas les serveurs des membres : seule la gateway leur parle, sur 8787.
 {
+  "groups": {
+    "group:admins": ["admin@"],
+  },
   "tagOwners": {
-    "tag:mesh-gateway": ["admin@"],
-    "tag:mesh-agent": ["admin@"],
+    "tag:mesh-agent": ["group:admins"],
+  },
+  "hosts": {
+    "mesh-gateway": "100.64.0.1/32",
+    "home-lan": "192.168.0.0/24",
   },
   "acls": [
-    // Tes appareils gardent leurs accès actuels.
-    { "action": "accept", "src": ["admin@"], "dst": ["*:*"] },
+    // Tes appareils : entre eux et vers le LAN de la maison.
+    { "action": "accept", "src": ["group:admins"], "dst": ["group:admins:*", "home-lan:*"] },
     // La gateway appelle l'API des agents (santé, fichiers, HLS).
-    { "action": "accept", "src": ["tag:mesh-gateway"], "dst": ["tag:mesh-agent:8787"] },
+    { "action": "accept", "src": ["mesh-gateway"], "dst": ["tag:mesh-agent:8787"] },
     // Les agents envoient heartbeat et synchronisation à la gateway. Rien d'autre.
-    { "action": "accept", "src": ["tag:mesh-agent"], "dst": ["tag:mesh-gateway:8788"] },
+    { "action": "accept", "src": ["tag:mesh-agent"], "dst": ["mesh-gateway:8788"] },
   ],
 }

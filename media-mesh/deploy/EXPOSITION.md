@@ -29,7 +29,26 @@ Agents des membres ──tailnet──▶ 100.64.0.1:8788 (/agent/…)       Gat
 
 Vérification : `curl -s $OIDC_ISSUER.well-known/openid-configuration | jq .issuer` depuis le serveur, et le même `issuer` exactement.
 
-## 2. Lancer la production
+### 1 bis. Connexion avec un compte Plex
+
+Déjà en place (créé par script le 2026-12-29) :
+- flux `media-mesh-authentication` (identifiant + mot de passe, ou bouton Plex), utilisé **uniquement** par le
+  fournisseur `media-mesh` : la page de connexion des autres applications ne change pas ;
+- flux `media-mesh-plex-enrollment` : à la première connexion Plex, l'utilisateur confirme son nom d'utilisateur ;
+  le compte est créé de type **externe** (pas d'accès à l'interface Authentik), sous `media-mesh/plex`,
+  et ajouté d'office à `media-mesh-users` ;
+- source `Plex` (slug `plex`), **désactivée**.
+
+À faire dans l'interface d'Authentik (Directory → Federation and Social login → Plex → Edit) :
+1. *Load servers* : se connecter à plex.tv avec le compte propriétaire du serveur (le jeton Plex reste dans Authentik) ;
+2. cocher le serveur Plex : seuls les comptes qui y ont accès pourront se connecter ;
+   *Allow friends* : les amis Plex aussi ;
+3. cocher *Enabled*.
+
+⚠️ Avant d'activer : chaque utilisateur Plex obtient une session Authentik. Toute application **sans liaison de groupe**
+lui serait ouverte. Vérifier `Applications → (chaque application) → Policy / Group / User Bindings`.
+
+
 
 ```bash
 cp deploy/.env.example deploy/.env && chmod 600 deploy/.env   # remplir
@@ -97,7 +116,17 @@ budget de débit (le flux N+1 est refusé), `/metrics`. En production, vérifier
 - [ ] `stream.` ne répond qu'aux `/s/…`, `app.` ne sert ni `/s/`, ni `/agent/`, ni `/metrics` ;
 - [ ] le tableau de bord Grafana affiche les nœuds et les lectures.
 
-## 7. Avant le premier serveur externe (Jalon 6)
+## 7. Réseau privé : politique Headscale (Jalon 6)
 
-Appliquer la politique Headscale de [`headscale-acl.hujson`](headscale-acl.hujson) **après l'avoir testée sur tes appareils** :
-activer une politique coupe tout ce qui n'est pas autorisé.
+Appliquée le 2026-12-29 ([`headscale-acl.hujson`](headscale-acl.hujson)) ; l'ancienne (tout autorisé) est sauvegardée
+dans `~/media-mesh/deploy/backup/` sur le serveur. Retour arrière :
+`docker exec headscale headscale policy set -f /tmp/<fichier>` après `docker cp`.
+
+Accueillir un membre :
+1. `docker exec headscale headscale users create <membre>` ;
+2. clé d'enregistrement taguée, à usage unique :
+   `docker exec headscale headscale preauthkeys create --user <membre> --tags tag:mesh-agent --expiration 24h` ;
+3. le membre rejoint le tailnet avec cette clé, puis lance `deploy/docker-compose.member.yml` avec un jeton
+   d'enrôlement (`POST /api/v1/admin/join-tokens`, `MESH_ADMIN_TOKEN` du `.env`) ;
+4. vérifier depuis sa machine : `nc -zv 100.64.0.1 8788` réussit ; `nc -zv 100.64.0.1 22` et
+   `nc -zv 192.168.0.75 22` échouent.
