@@ -15,6 +15,11 @@ services:
       context: ..
       dockerfile: gateway/Dockerfile
     restart: unless-stopped
+    labels:
+      # Lu par /docker/services/scripts/backup-databases.sh (03:30) : la sortie de cette commande,
+      # compressée, part dans /docker/backups/db/, que Kopia emporte à 04:00. Le volume
+      # gateway-data, lui, est hors de /docker : sans cette copie, il ne serait pas sauvegardé.
+      eu.du-cray.backup.cmd: python -m app.backup
     environment:
       MESH_DB_PATH: /data/gateway.db
       MESH_MASTER_KEY: ${MESH_MASTER_KEY:?openssl rand -hex 32}

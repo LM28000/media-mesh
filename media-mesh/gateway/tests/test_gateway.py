@@ -355,3 +355,28 @@ def test_probe_requires_node_identity(client):  # client : configuration (clé m
         assert await probe_node(other, "172.22.0.1", 8787, "n1") is False  # un autre service
 
     asyncio.run(run())
+
+
+def test_backup_snapshot_is_consistent_while_writer_holds_wal(client, tmp_path):
+    """La copie (app.backup) contient les données validées, même avec un écrivain en cours en mode WAL."""
+    import sqlite3
+
+    from app.backup import snapshot
+
+    assert client.get("/api/v1/me").status_code == 200  # crée l'utilisateur de dev
+    db = str(tmp_path / "gw.db")
+    writer = sqlite3.connect(db)
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("UPDATE users SET display_name = 'pas encore validé'")
+    try:
+        data = snapshot(db)
+    finally:
+        writer.rollback()
+        writer.close()
+    restored = tmp_path / "restaure.db"  # restauration réelle : le fichier remplace gateway.db
+    restored.write_bytes(data)
+    copy = sqlite3.connect(restored)
+    assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    names = [r[0] for r in copy.execute("SELECT display_name FROM users")]
+    assert names and "pas encore validé" not in names
+    assert copy.execute("SELECT count(*) FROM sqlite_master WHERE name = 'watch_progress'").fetchone()[0] == 1
