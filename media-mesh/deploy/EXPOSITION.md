@@ -29,8 +29,9 @@ Vérification : `curl -s $OIDC_ISSUER.well-known/openid-configuration | jq .issu
 
 ```bash
 cp deploy/.env.example deploy/.env && chmod 600 deploy/.env   # remplir
-docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build      # gateway seule
 curl -s 192.168.0.75:8788/healthz
+# agent local (chemins MESH_LOCAL_*_DIR remplis) : ajouter --profile agent-local
 ```
 
 La gateway refuse de démarrer sans OIDC complet ni secrets (`:?` dans le compose). `MESH_DEV_USER` n'existe pas en production.

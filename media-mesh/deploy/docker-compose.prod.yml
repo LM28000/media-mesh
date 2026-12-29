@@ -1,6 +1,7 @@
-# Production sur le serveur maison : la gateway + l'agent local.
+# Production sur le serveur maison : la gateway, et en option l'agent local.
 #   cp deploy/.env.example deploy/.env   # puis remplir les valeurs (chmod 600)
-#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build              # gateway seule
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env --profile agent-local up -d --build
 #
 # Réseau :
 #   - la gateway écoute sur l'IP du LAN (Cloudflare Tunnel et reverse proxy local)
@@ -49,6 +50,7 @@ services:
       options: { max-size: "10m", max-file: "3" }
 
   agent:
+    profiles: [agent-local]   # démarré seulement avec --profile agent-local
     build: ../agent
     restart: unless-stopped
     depends_on: [gateway]
@@ -62,8 +64,8 @@ services:
     volumes:
       # À REMPLIR : chemins de TES films et séries sur l'hôte, montés en lecture seule.
       # Seuls des contenus que tu as le droit de partager (charte, spec §0).
-      - ${MESH_LOCAL_MOVIES_DIR:?chemin des films à partager}:/media/films:ro
-      - ${MESH_LOCAL_SERIES_DIR:?chemin des séries à partager}:/media/series:ro
+      - ${MESH_LOCAL_MOVIES_DIR:-/nonexistent}:/media/films:ro
+      - ${MESH_LOCAL_SERIES_DIR:-/nonexistent}:/media/series:ro
       - agent-state:/state
     tmpfs:
       - /tmp/mesh-hls:size=4g,uid=10001
