@@ -20,7 +20,7 @@ Agents des membres ──tailnet──▶ 100.64.0.1:8788 (/agent/…)       Gat
    - Avancé : *Include claims in id_token* **activé** (la gateway lit `groups` dans l'id_token).
 3. *Applications → Create* : slug `media-mesh`, fournisseur `media-mesh`, URL de lancement `https://app.du-cray.eu`.
    *Policy / Group / User Bindings* : lier le groupe `media-mesh-users` (les autres ne voient même pas l'application).
-4. `OIDC_ISSUER` = `https://<domaine public d'Authentik>/application/o/media-mesh/`.
+4. `OIDC_ISSUER` = `https://authentik.du-cray.eu/application/o/media-mesh/`.
    Il doit être joignable **par le navigateur** (page de connexion) **et par le conteneur gateway** (jetons, clés).
 
 Vérification : `curl -s $OIDC_ISSUER.well-known/openid-configuration | jq .issuer` depuis le serveur, et le même `issuer` exactement.
@@ -55,30 +55,22 @@ Vérification : `https://app.du-cray.eu` → redirection vers Authentik → reto
    - pas de mise en tampon des réponses, pas de limite de taille, délais de lecture ≥ 1 h ;
    - transmettre les en-têtes `Range` et `If-Range`, ne pas recompresser (`video/*`, `application/vnd.apple.mpegurl`).
 
-   Exemple Caddy :
-   ```
-   stream.du-cray.eu {
-       @stream path /s/*
-       handle @stream {
-           reverse_proxy 192.168.0.75:8788 {
-               flush_interval -1
-               transport http { read_timeout 1h }
-           }
-       }
-       respond 404
-   }
-   ```
-   Exemple nginx :
-   ```
-   location /s/ {
-       proxy_pass http://192.168.0.75:8788;
-       proxy_buffering off; proxy_request_buffering off;
-       proxy_read_timeout 1h; proxy_send_timeout 1h;
-       client_max_body_size 0;
-       proxy_set_header Host $host;
-   }
-   location / { return 404; }
-   ```
+   Avec Nginx Proxy Manager : *Proxy Hosts → Add Proxy Host*
+   - *Details* : domaine `stream.du-cray.eu`, schéma `http`, hôte `192.168.0.75`, port `8788` ;
+     *Cache Assets* **désactivé**, *Block Common Exploits* activé, *Websockets* inutile.
+   - *SSL* : nouveau certificat Let's Encrypt, *Use a DNS Challenge* → Cloudflare (jeton API limité à
+     `Zone:DNS:Edit` sur du-cray.eu), *Force SSL* et *HTTP/2* activés.
+   - *Advanced*, champ « Custom Nginx Configuration » (niveau serveur, hérité par l'emplacement `/` de NPM) :
+     ```
+     if ($request_uri !~ "^/s/") { return 404; }
+     proxy_buffering off;
+     proxy_request_buffering off;
+     proxy_read_timeout 1h;
+     proxy_send_timeout 1h;
+     client_max_body_size 0;
+     gzip off;
+     ```
+     Ne pas ajouter de bloc `location /` : NPM en génère déjà un, nginx refuserait le doublon.
 
 Vérification depuis le réseau mobile (hors LAN) : lancer un film dans l'interface ; `curl -sI https://stream.du-cray.eu/api/v1/titles` → 404.
 
@@ -86,9 +78,9 @@ Vérification depuis le réseau mobile (hors LAN) : lancer un film dans l'interf
 
 - Prometheus : ajouter le job de [`monitoring/prometheus-job.yml`](monitoring/prometheus-job.yml) à
   `/docker/services/core-ops/monitoring/prometheus.yml`, et le jeton `MESH_METRICS_TOKEN` dans
-  `secrets-prometheus/media-mesh-metrics-token` (lu sous `/run/secrets/`). Recharger Prometheus.
-- Grafana : copier [`monitoring/grafana-media-mesh.json`](monitoring/grafana-media-mesh.json) dans
-  `grafana/dashboards/` (provisionné dans le dossier « Socle », source de données `prometheus`).
+  `secrets-prometheus/media-mesh-metrics.secret` (propriétaire `nobody`, mode 0400, comme `kuma-apikey.secret`). **Le fichier doit exister avant d'ajouter le job** : sinon la configuration est invalide et Prometheus ne redémarrerait plus. Recharger ensuite avec `docker kill -s HUP prometheus`.
+- Grafana : copier [`monitoring/grafana-media-mesh.json`](monitoring/grafana-media-mesh.json) en
+  `grafana/dashboards/media-mesh.json` (provisionné dans le dossier « Socle », source de données `prometheus`).
 
 ## 6. Critères du Jalon 5
 
