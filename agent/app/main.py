@@ -22,7 +22,7 @@ from .scanner import ScanAborted, scan
 from .sources import sha256_file
 from .state import State
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 SYNC_BATCH_SIZE = 500
 MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
@@ -92,10 +92,15 @@ class Agent:
 
     async def heartbeat_loop(self) -> None:
         delay = self.cfg.heartbeat_sec
+        announced = False
         while True:
             try:
                 r = await self.client.post("/agent/v1/heartbeat", self._heartbeat_payload())
-                if delay != self.cfg.heartbeat_sec:
+                if not announced:
+                    # Repère lu par la mise à jour automatique (rejoindre.sh) : la nouvelle version est acceptée.
+                    log.info("connecté à la gateway (agent %s)", __version__)
+                    announced = True
+                elif delay != self.cfg.heartbeat_sec:
                     log.info("gateway de nouveau joignable")
                 delay = self.cfg.heartbeat_sec
                 local = int(self.state.get("committed_generation") or 0)

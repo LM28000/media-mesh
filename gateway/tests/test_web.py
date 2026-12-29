@@ -249,3 +249,15 @@ def test_member_kit_is_served(web):
     # réseau du conteneur et ne publie aucun port sur l'hôte.
     assert "tailscale/tailscale:stable" in r.text and "network_mode: service:tailscale" in r.text
     assert "TS_USERSPACE" in r.text and "--mettre-a-jour" in r.text and "--desinstaller" in r.text
+    # Mise à jour automatique : minuterie nocturne à délai aléatoire, retour à l'image précédente, option pour la couper.
+    assert "OnCalendar=" in r.text and "RandomizedDelaySec=" in r.text and "--mettre-a-jour --auto" in r.text
+    assert "--sans-maj-auto" in r.text and ".maj-refusee" in r.text and "connecté à la gateway" in r.text
+
+
+def test_agent_announces_connection_as_installer_expects():
+    """L'installateur juge une mise à jour réussie sur cette ligne du journal de l'agent : elles doivent rester d'accord."""
+    import pathlib
+
+    root = pathlib.Path(__file__).parents[2]
+    assert 'log.info("connecté à la gateway (agent %s)"' in (root / "agent" / "app" / "main.py").read_text()
+    assert 'grep -q "connecté à la gateway"' in (root / "web" / "rejoindre" / "installer.sh").read_text()

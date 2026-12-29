@@ -92,7 +92,7 @@ cmd_configurer() {
   ask MESH_TAILNET_IP "IP de ce serveur sur le réseau privé Tailscale/Headscale" "$(detect_tailnet_ip)"
   ask MESH_HEADSCALE_URL "Adresse de ton serveur Headscale, pour les invitations (Entrée si Tailscale)" "-"
   [[ $(env_get MESH_HEADSCALE_URL) == "-" ]] && env_set MESH_HEADSCALE_URL ""
-  ask MESH_MEMBER_IMAGE "Image de l'agent pour les membres" "ghcr.io/lm28000/media-mesh-agent:latest"
+  ask MESH_MEMBER_IMAGE "Image de l'agent pour les membres" "ghcr.io/lm28000/media-mesh-agent:stable"
   say "4/4 — Tes propres films et séries (facultatif)"
   if [[ -z $(env_get COMPOSE_PROFILES) && -z $(env_get MESH_LOCAL_MOVIES_DIR) ]]; then
     local share
@@ -123,17 +123,19 @@ cmd_demarrer() {
   for _ in $(seq 1 30); do curl -fs -o /dev/null "$(gateway_url)/healthz" && break; sleep 1; done
   curl -fs -o /dev/null "$(gateway_url)/healthz" || die "la gateway ne répond pas : ./mesh journaux"
   ok "gateway en ligne sur $(gateway_url) et $(env_get MESH_PUBLIC_APP_URL)"
-  if "${COMPOSE[@]}" ps --services --status running 2>/dev/null | grep -qx agent; then
+  if grep -qx agent < <("${COMPOSE[@]}" ps --services --status running 2>/dev/null); then
     say "   agent local actif ; état des serveurs dans 20 s…"; sleep 20; cmd_etat
   fi
 }
 
 cmd_etat() {
   need_env
-  if curl -fs -o /dev/null "$(gateway_url)/healthz"; then ok "gateway : en ligne ($(curl -fs "$(gateway_url)/healthz" | python3 -c 'import json,sys; print("version", json.load(sys.stdin).get("version","?"))'))"
-  else die "gateway : ne répond pas sur $(gateway_url) (./mesh journaux)"; fi
-  NODES_JSON=$(admin_api GET /api/v1/admin/nodes) python3 - <<'PY'
-import json, os, time
+  local health
+  health=$(curl -fs "$(gateway_url)/healthz") || die "gateway : ne répond pas sur $(gateway_url) (./mesh journaux)"
+  local gw_version; gw_version=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' <<<"$health")
+  ok "gateway : en ligne (version $gw_version)"
+  GW_VERSION="$gw_version" NODES_JSON=$(admin_api GET /api/v1/admin/nodes) python3 - <<'PY'
+import json, os, re, time
 nodes = json.loads(os.environ["NODES_JSON"])
 label = {"online": "🟢 en ligne", "degraded": "🟠 dégradé", "offline": "🔴 hors ligne"}
 
@@ -143,11 +145,38 @@ def ago(t):
     s = int(time.time() - t)
     return f"il y a {s} s" if s < 120 else f"il y a {s // 60} min" if s < 7200 else f"il y a {s // 3600} h"
 
+def ver(v):
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    return tuple(map(int, m.groups())) if m else None
+
+def lag(agent, gw):
+    """Retard de version de l'agent. La gateway N garantit l'agent N-1 (version mineure précédente)."""
+    a, g = ver(agent), ver(gw)
+    if not a or not g or a >= g:
+        return ("", 0) if not a or not g or a[:2] == g[:2] else ("⬆️  plus récent que la gateway : mettre le hub à jour", -1)
+    if a[:2] == g[:2]:
+        return ("⚠️  en retard (correctif)", 1)
+    if a[0] == g[0] and a[1] == g[1] - 1:
+        return ("⚠️  en retard d'une version (accepté)", 1)
+    return ("❌ trop ancien : compatibilité non garantie", 2)
+
 if not nodes:
     print('Aucun serveur pour l\'instant : ./mesh inviter "Nom"')
+late = ahead = 0
 for n in nodes:
     state = label.get(n["status"], n["status"])
-    print(f"  {state:14} {n['name']:20} {n['sources']:>6} fichiers   dernier signal {ago(n['last_heartbeat'])}   agent {n['agent_version'] or '?'}")
+    note, level = lag(n["agent_version"], os.environ["GW_VERSION"])
+    late += level > 0
+    ahead += level < 0
+    print(f"  {state:14} {n['name']:20} {n['sources']:>6} fichiers   dernier signal {ago(n['last_heartbeat'])}   agent {n['agent_version'] or '?'}  {note}".rstrip())
+if late:
+    print(f"\n{late} agent(s) pas à la version de la gateway. Les agents des membres se mettent à jour seuls la nuit"
+          "\n(image « stable », publiée par un tag vX.Y.Z). Si l'un reste en retard, le membre lance sur sa machine :"
+          "\n  sudo bash /opt/media-mesh/rejoindre.sh --mettre-a-jour      (journal : /opt/media-mesh/maj.log)"
+          "\nL'agent local du hub se met à jour avec ./mesh mettre-a-jour.")
+if ahead:
+    print("\nDes agents sont plus récents que la gateway : déploie d'abord le hub dans la nouvelle version,"
+          "\npuis seulement pose le tag vX.Y.Z (voir docs/developpement.md, « Publier une version »).")
 PY
 }
 
@@ -164,7 +193,7 @@ cmd_inviter() {
   else
     gw="http://$(env_get MESH_TAILNET_IP):8788"
     login=$(env_get MESH_HEADSCALE_URL)
-    if [[ -n $login ]] && docker ps --format '{{.Names}}' | grep -qx "${MESH_HEADSCALE_CONTAINER:-headscale}"; then
+    if [[ -n $login ]] && grep -qx "${MESH_HEADSCALE_CONTAINER:-headscale}" < <(docker ps --format '{{.Names}}'); then
       local hs="${MESH_HEADSCALE_CONTAINER:-headscale}" user uid
       user="membre-$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
       docker exec "$hs" headscale users create "$user" >/dev/null 2>&1 || true
@@ -206,7 +235,7 @@ cmd_retirer() {
   # Réseau privé : la machine taguée est retrouvée par son IP (Headscale rattache les machines taguées au tag,
   # pas à l'utilisateur « membre-… » créé par ./mesh inviter).
   local hs="${MESH_HEADSCALE_CONTAINER:-headscale}"
-  if [[ $ip == 100.* ]] && docker ps --format '{{.Names}}' | grep -qx "$hs"; then
+  if [[ $ip == 100.* ]] && grep -qx "$hs" < <(docker ps --format '{{.Names}}'); then
     local hsid; hsid=$(docker exec "$hs" headscale nodes list -o json | python3 -c 'import json,sys; m=[n["id"] for n in json.load(sys.stdin) if sys.argv[1] in (n.get("ip_addresses") or []) and "tag:mesh-agent" in ((n.get("tags") or []) + (n.get("forced_tags") or []))]; print(m[0] if m else "")' "$ip")
     if [[ -n $hsid ]]; then
       docker exec "$hs" headscale nodes delete -i "$hsid" --force >/dev/null && ok "machine $ip retirée du réseau privé"

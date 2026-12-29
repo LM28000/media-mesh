@@ -22,7 +22,7 @@ from .auth import hash_token, require_admin
 from .config import get_settings
 from .db import connect, init_db, now, transaction
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)

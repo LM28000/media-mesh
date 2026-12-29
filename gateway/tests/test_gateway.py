@@ -390,3 +390,42 @@ def test_backup_snapshot_is_consistent_while_writer_holds_wal(client, tmp_path):
     names = [r[0] for r in copy.execute("SELECT display_name FROM users")]
     assert names and "pas encore validé" not in names
     assert copy.execute("SELECT count(*) FROM sqlite_master WHERE name = 'watch_progress'").fetchone()[0] == 1
+
+
+# --- Compatibilité : la gateway N accepte l'agent N-1 ---------------------------------------
+# Les membres mettent à jour leur agent la nuit, après le hub : pendant cette fenêtre, et pour
+# ceux qui ont coupé la mise à jour automatique, la gateway parle encore à l'agent précédent.
+
+COMPAT = json.loads((__import__("pathlib").Path(__file__).parent / "compat" / "agent-0.5.json").read_text())
+
+
+def test_gateway_accepts_previous_agent_payloads(client):
+    import app.main
+
+    assert COMPAT["agent_version"].split(".")[:2] != app.main.__version__.split(".")[:2], \
+        "le contrat figé doit être celui de la version précédente : le regénérer (docs/developpement.md)"
+    r = client.post("/agent/v1/enroll", json={**COMPAT["enroll"], "join_token": "join-token-dev"})
+    assert r.status_code == 200, r.text
+    a = Agent.__new__(Agent)
+    a.c, a.node_id, a.secret = client, r.json()["node_id"], r.json()["node_secret"]
+
+    r = a.post("/agent/v1/heartbeat", COMPAT["heartbeat"])
+    assert r.status_code == 200, r.text
+    assert a.full_sync([COMPAT["sync_record"]])
+
+    listed = client.get("/api/v1/admin/nodes", headers={"Authorization": "Bearer admin"}).json()
+    assert [(n["name"], n["status"], n["agent_version"]) for n in listed] == [("Agent 0.5", "online", "0.5.0")]
+    titles = client.get("/api/v1/titles").json()["items"]
+    assert [(t["title"], t["available"]) for t in titles] == [("Sintel", True)]
+
+
+def test_gateway_only_calls_routes_of_previous_agent():
+    import pathlib
+    import re
+
+    known = {line.split(" ", 1)[1] for line in COMPAT["agent_routes"]}
+    used = set()
+    for src in (pathlib.Path(__file__).parents[1] / "app").glob("*.py"):
+        for path in re.findall(r'"(/internal/v1/[^"]*)"', src.read_text()):
+            used.add(re.sub(r"\{[^}]*\}", "{}", path))
+    assert used and used <= known, f"routes absentes de l'agent {COMPAT['agent_version']} : {used - known}"

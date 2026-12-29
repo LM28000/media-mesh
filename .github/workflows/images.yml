@@ -1,7 +1,10 @@
 # Construit et publie les images sur le registre GitHub (ghcr.io/<compte>/media-mesh-agent et -gateway),
 # pour les processeurs Intel/AMD (amd64) et ARM (arm64 : Raspberry Pi, certains NAS).
 #   - à chaque push sur main touchant le code : étiquette « latest » + « sha-<commit> » ;
-#   - à chaque tag vX.Y.Z : étiquette de version « X.Y.Z ».
+#   - à chaque tag vX.Y.Z : étiquette de version « X.Y.Z » et « stable ». « stable » est l'image que suivent
+#     les agents des membres (mise à jour automatique nocturne) : ne poser le tag qu'une fois le hub déployé
+#     dans la même version (la gateway N accepte l'agent N-1, pas l'inverse). Un tag de préversion
+#     (v1.2.0-rc1) publie « 1.2.0-rc1 » sans toucher à « stable ».
 # Les tests tournent avant ; une image n'est publiée que s'ils passent.
 name: images
 
@@ -22,6 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - name: Le tag correspond à la version du code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for f in gateway/app/main.py agent/app/main.py; do
+            v=$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' "$f")
+            [ "$v" = "$tag" ] || { echo "::error file=$f::__version__ = $v, tag = $GITHUB_REF_NAME"; exit 1; }
+          done
       - name: Tests de la gateway
         working-directory: gateway
         run: uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --with httpx --with pytest --with 'pyjwt[crypto]' --with prometheus-client python -m pytest -q
@@ -39,8 +50,10 @@ jobs:
           - { name: gateway, context: ., file: gateway/Dockerfile }
     steps:
       - uses: actions/checkout@v4
-      - name: Nom de l'image (le registre exige des minuscules)
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/media-mesh-${{ matrix.name }}" >> "$GITHUB_ENV"
+      - name: Nom de l'image (le registre exige des minuscules) et version stable ?
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/media-mesh-${{ matrix.name }}" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo STABLE=true >> "$GITHUB_ENV"; fi
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -56,6 +69,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
+            type=raw,value=stable,enable=${{ env.STABLE == 'true' }}
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}

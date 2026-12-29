@@ -44,7 +44,30 @@ cd agent   && uv run --python 3.12 --no-project --with 'fastapi>=0.115,<1' --wit
 ## Publier une version
 
 Chaque push sur `main` qui touche `agent/`, `gateway/` ou `web/` publie `ghcr.io/<compte>/media-mesh-agent:latest`
-et `…-gateway:latest` (après les tests). Une version figée : `git tag v1.2.0 && git push --tags` → étiquette `1.2.0`.
+et `…-gateway:latest` (après les tests) : c'est l'image de développement, aucun membre ne la suit.
+
+Les agents des membres suivent **`stable`**, posée seulement par un tag `vX.Y.Z` (pas par une préversion
+`vX.Y.Z-rc1`), et se mettent à jour d'eux-mêmes la nuit suivante. D'où l'ordre :
+
+1. monter `__version__` dans `gateway/app/main.py` **et** `agent/app/main.py` (le workflow refuse un tag qui ne
+   correspond pas) ;
+2. si la version mineure change, regénérer le contrat N-1 (ci-dessous) ;
+3. pousser sur `main`, puis **déployer le hub** (`./scripts/deploy.sh`) : la gateway N doit être en place avant
+   que les agents N arrivent ;
+4. `git tag vX.Y.Z && git push origin vX.Y.Z` → étiquettes `X.Y.Z` et `stable`. Les membres suivent dans la nuit.
+
+En cas de mauvaise version : les agents qui ne se reconnectent pas reviennent seuls à l'image précédente ; pour
+arrêter la diffusion, poser vite un tag correctif (`vX.Y.Z` → `vX.Y.(Z+1)`) (le retour arrière automatique ne couvre pas un agent
+qui se connecte mais fonctionne mal).
+
+### Compatibilité : la gateway N accepte l'agent N-1
+
+`gateway/tests/compat/agent-0.5.json` fige le contrat de l'agent précédent, relevé sur son code réel :
+enrôlement, heartbeat, un enregistrement de synchronisation et la liste de ses routes `/internal/v1/…`. Deux tests
+l'utilisent : la gateway accepte ces requêtes telles quelles (le serveur est en ligne, le titre listé), et elle
+n'appelle aucune route que cet agent n'a pas. Un test échoue aussi si le contrat a la même version mineure que la
+gateway : à chaque nouvelle version mineure, regénérer le fichier depuis l'agent publié juste avant
+(`agent-X.Y.json`, en retirant l'ancien), puis adapter la gateway plutôt que le contrat si un test casse.
 
 ## API
 

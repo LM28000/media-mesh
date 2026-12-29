@@ -1,0 +1,26 @@
+{
+  "_doc": "Contrat de l'agent N-1, figé à partir du code réel de l'agent 0.5.0 (dev, clip synthétique). La gateway N doit accepter ces requêtes telles quelles et n'appeler que ces routes. À regénérer à chaque nouvelle version mineure : voir docs/developpement.md « Compatibilité ».",
+  "agent_version": "0.5.0",
+  "enroll": {"join_token": "<jeton>", "name": "Agent 0.5"},
+  "heartbeat": {
+    "name": "Agent 0.5",
+    "agent_version": "0.5.0",
+    "api_port": 8787,
+    "active_transcodes": 0,
+    "max_transcode_slots": 1,
+    "cpu_load": 0.042,
+    "scan_state": "idle",
+    "advertise_host": null
+  },
+  "sync_record": {"rel_path": "films/Sintel (2010)/Sintel (2010).mkv", "size_bytes": 7392240, "mtime": 1798541226, "quick_hash": "66a3b1b1b5ffb1bc3f87cf8d6d14124e", "sha256": null, "container": "mkv", "video_codec": "h264", "video_profile": "High", "bit_depth": 8, "width": 1280, "height": 720, "hdr": null, "bitrate_kbps": 2956, "duration_sec": 20, "tracks": [{"kind": "audio", "idx": 1, "codec": "ac3", "language": null, "channels": 6, "is_default": false, "is_forced": false}], "parsed": {"kind": "movie", "title": "Sintel", "year": 2010}},
+  "agent_routes": [
+    "GET /internal/v1/whoami",
+    "GET /internal/v1/sources/{}/file",
+    "HEAD /internal/v1/sources/{}/file",
+    "POST /internal/v1/sources/{}/sha256",
+    "POST /internal/v1/hls/{}",
+    "GET /internal/v1/hls/{}/{}",
+    "DELETE /internal/v1/hls/{}",
+    "GET /internal/v1/health"
+  ]
+}
