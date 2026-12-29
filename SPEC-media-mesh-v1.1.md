@@ -338,7 +338,7 @@ Choix V1 : **une seule gateway, mais remplaçable en quelques minutes**. On ne d
 
 | Élément | Comportement |
 |---|---|
-| Catalogue et lecture | Indisponibles. L'interface affiche une page d'état claire, servie par Cloudflare ou Uptime Kuma, plutôt qu'une erreur. |
+| Catalogue et lecture | Indisponibles. L'interface affiche une page d'état claire plutôt qu'une erreur. *Fait : Cloudflare gratuit ne personnalise pas les 5xx, c'est donc un service worker (`web/sw.js`) qui sert une page hors ligne en cache et recharge l'application dès que le serveur répond.* |
 | Lectures en cours | Coupées. Le lecteur web réessaie automatiquement pendant 5 min et reprend à la même position. |
 | Agents | Continuent de scanner ; heartbeats envoyés avec un délai croissant (jusqu'à 20 s) ; se resynchronisent tout seuls au retour de la gateway. |
 
