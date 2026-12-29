@@ -125,7 +125,7 @@ dans `~/media-mesh/deploy/backup/` sur le serveur. Retour arrière :
 Accueillir un membre :
 1. `docker exec headscale headscale users create <membre>` ;
 2. clé d'enregistrement taguée, à usage unique :
-   `docker exec headscale headscale preauthkeys create --user <membre> --tags tag:mesh-agent --expiration 24h` ;
+   `docker exec headscale headscale preauthkeys create --user <ID du membre, cf. users list> --tags tag:mesh-agent --expiration 24h` ;
 3. le membre rejoint le tailnet avec cette clé, puis lance `deploy/docker-compose.member.yml` avec un jeton
    d'enrôlement (`POST /api/v1/admin/join-tokens`, `MESH_ADMIN_TOKEN` du `.env`) ;
 4. vérifier depuis sa machine : `nc -zv 100.64.0.1 8788` réussit ; `nc -zv 100.64.0.1 22` et
