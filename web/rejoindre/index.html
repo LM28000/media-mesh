@@ -30,7 +30,8 @@
 sudo bash rejoindre.sh mm1.…</pre></li>
       <li>Indique le dossier de tes films, puis celui de tes séries. Ils sont montés <strong>en lecture seule</strong> :
         Media Mesh ne peut ni modifier ni supprimer tes fichiers.</li>
-      <li>Si le réseau passe par Tailscale et qu'il n'est pas installé, le script propose de l'installer.</li>
+      <li>Si le réseau passe par Tailscale et qu'il n'est pas installé, le script propose de l'installer
+        (déjà installé et connecté à un autre réseau : voir plus bas).</li>
       <li>Au bout de quelques secondes : « ✅ … fait partie du réseau ». Tes titres arrivent dans le catalogue au fil de l'analyse.</li>
     </ol>
 
@@ -46,14 +47,16 @@ sudo bash rejoindre.sh mm1.…</pre></li>
     </ul>
 
     <h2>Au quotidien</h2>
-    <pre>sudo bash rejoindre.sh --mettre-a-jour     # nouvelle version de l'agent
+    <pre>sudo bash rejoindre.sh --mettre-a-jour     # nouvelle version de l'agent (et de son Tailscale)
 sudo bash rejoindre.sh --desinstaller      # tout retirer (tes fichiers ne sont pas touchés)
-cd /opt/media-mesh &amp;&amp; docker compose logs agent   # en cas de souci</pre>
+cd /opt/media-mesh &amp;&amp; docker compose logs agent   # en cas de souci (… logs tailscale en mode conteneur)</pre>
 
     <h2>Déjà sur Tailscale ?</h2>
-    <p>Si ta machine est déjà connectée à un autre réseau Tailscale, le script s'arrête sans rien changer.
-      Si ton serveur est sur le même réseau local que la gateway, demande une invitation « réseau local » à l'administrateur.
-      Sinon, voyez ensemble comment la connecter (une machine ne rejoint qu'un réseau Tailscale à la fois).</p>
+    <p>Rien à faire de spécial. Si ta machine est déjà connectée à un autre réseau Tailscale, le script n'y touche pas :
+      l'agent rejoint le réseau du groupe avec <strong>son propre Tailscale, dans un conteneur</strong>, et partage sa pile réseau.
+      Il n'ouvre aucun port sur ta machine et n'est joignable que par la gateway du groupe.
+      <code>--mettre-a-jour</code> met aussi ce Tailscale à jour ; <code>--desinstaller</code> supprime les deux conteneurs.</p>
+    <p>Serveur sur le même réseau local que la gateway : l'administrateur peut aussi te donner une invitation « réseau local », sans Tailscale.</p>
   </main>
 </body>
 </html>

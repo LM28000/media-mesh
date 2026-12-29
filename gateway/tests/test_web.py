@@ -245,3 +245,7 @@ def test_member_kit_is_served(web):
     assert "Ajouter ton serveur" in c.get("/rejoindre/").text
     r = c.get("/rejoindre/installer.sh")
     assert r.status_code == 200 and r.text.startswith("#!/usr/bin/env bash") and "mm1." in r.text
+    # Mode « Tailscale en conteneur » (machine déjà sur un autre réseau Tailscale) : l'agent partage la pile
+    # réseau du conteneur et ne publie aucun port sur l'hôte.
+    assert "tailscale/tailscale:stable" in r.text and "network_mode: service:tailscale" in r.text
+    assert "TS_USERSPACE" in r.text and "--mettre-a-jour" in r.text and "--desinstaller" in r.text

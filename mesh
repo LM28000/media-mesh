@@ -196,12 +196,30 @@ cmd_inviter() {
 cmd_retirer() {
   need_env
   local name="${1:-}"; [[ -n $name ]] || die "usage : ./mesh retirer \"Nom du serveur\""
-  local id; id=$(admin_api GET /api/v1/admin/nodes | python3 -c 'import json,sys; m=[n["id"] for n in json.load(sys.stdin) if n["name"].lower()==sys.argv[1].lower() or n["id"]==sys.argv[1]]; print(m[0] if len(m)==1 else "")' "$name")
+  local found id ip
+  found=$(admin_api GET /api/v1/admin/nodes | python3 -c 'import json,sys; m=[n for n in json.load(sys.stdin) if n["name"].lower()==sys.argv[1].lower() or n["id"]==sys.argv[1]]; print(m[0]["id"] + " " + (m[0]["overlay_host"] or "-") if len(m)==1 else "")' "$name")
+  read -r id ip <<< "$found"
   [[ -n $id ]] || die "serveur « $name » introuvable (./mesh etat donne la liste)"
   local yes; read -r -p "Retirer « $name » ? Ses fichiers quittent le catalogue, il ne pourra plus se synchroniser. [o/N] : " yes </dev/tty || true
   [[ $yes =~ ^[oOyY] ]] || { say "Annulé."; return 0; }
-  admin_api DELETE "/api/v1/admin/nodes/$id" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("✅ retiré :", r["removed_sources"], "fichiers,", r["removed_titles"], "titres en moins")'
-  say "Pense aussi à retirer sa machine du réseau privé (docker exec headscale headscale nodes list / delete)."
+  admin_api DELETE "/api/v1/admin/nodes/$id" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("✅ retiré du catalogue :", r["removed_sources"], "fichiers,", r["removed_titles"], "titres en moins")'
+  # Réseau privé : la machine taguée est retrouvée par son IP (Headscale rattache les machines taguées au tag,
+  # pas à l'utilisateur « membre-… » créé par ./mesh inviter).
+  local hs="${MESH_HEADSCALE_CONTAINER:-headscale}"
+  if [[ $ip == 100.* ]] && docker ps --format '{{.Names}}' | grep -qx "$hs"; then
+    local hsid; hsid=$(docker exec "$hs" headscale nodes list -o json | python3 -c 'import json,sys; m=[n["id"] for n in json.load(sys.stdin) if sys.argv[1] in (n.get("ip_addresses") or []) and "tag:mesh-agent" in ((n.get("tags") or []) + (n.get("forced_tags") or []))]; print(m[0] if m else "")' "$ip")
+    if [[ -n $hsid ]]; then
+      docker exec "$hs" headscale nodes delete -i "$hsid" --force >/dev/null && ok "machine $ip retirée du réseau privé"
+    else
+      say "Aucune machine taguée tag:mesh-agent avec l'IP $ip dans Headscale (déjà retirée ?)."
+    fi
+    local user; user="membre-$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
+    local uid; uid=$(docker exec "$hs" headscale users list -o json | python3 -c 'import json,sys; print(next((u["id"] for u in json.load(sys.stdin) if u["name"]==sys.argv[1]), ""))' "$user")
+    [[ -n $uid ]] && docker exec "$hs" headscale users destroy --identifier "$uid" --force >/dev/null 2>&1 && ok "utilisateur Headscale $user supprimé"
+  elif [[ $ip == 100.* ]]; then
+    say "Pense à retirer sa machine ($ip) du réseau privé (console Tailscale/Headscale)."
+  fi
+  return 0
 }
 
 cmd_sauvegarder() {
