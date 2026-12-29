@@ -23,6 +23,14 @@ Interface web : http://127.0.0.1:18788 (en dev, connecté d'office avec le compt
 
 ## Production
 
+Redéployer après une modification (depuis ce dépôt, sur le Mac) :
+
+```bash
+./scripts/deploy.sh          # production
+./scripts/deploy.sh --dev    # production + stack de dev
+```
+
+
 `deploy/docker-compose.prod.yml` (gateway + agent local) et la marche à suivre pas à pas,
 Authentik → Cloudflare → box → reverse proxy → Grafana : [`deploy/EXPOSITION.md`](deploy/EXPOSITION.md).
 Serveur d'un membre : `deploy/docker-compose.member.yml`.
