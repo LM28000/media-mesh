@@ -25,7 +25,10 @@ die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
 
 # --- .env ---------------------------------------------------------------------------------------
 
-env_get() { [[ -f $ENV_FILE ]] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 || true; }
+env_get() {  # valeur de KEY dans .env, sans guillemets autour
+  [[ -f $ENV_FILE ]] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'
+}
 env_set() {  # remplace ou ajoute KEY=VALUE sans jamais afficher la valeur
   local k="$1" v="$2" tmp
   tmp=$(mktemp)
