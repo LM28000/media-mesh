@@ -29,6 +29,7 @@ class Settings:
     max_remux_sessions: int
     transcode_threads: int
     hls_tmp_dir: str
+    advertise_host: str | None = None
 
 
 def parse_libraries(raw: str) -> tuple[Library, ...]:
@@ -71,4 +72,7 @@ def get_settings() -> Settings:
         max_remux_sessions=int(os.environ.get("MESH_MAX_REMUX_SESSIONS", "4")),
         transcode_threads=int(os.environ.get("MESH_TRANSCODE_THREADS", "0")),  # 0 = automatique
         hls_tmp_dir=os.environ.get("MESH_HLS_TMP_DIR", "/tmp/mesh-hls"),
+        # IP de ce serveur sur le réseau privé (tailscale ip -4). La gateway ne voit pas toujours la vraie
+        # adresse source (NAT du routeur de sous-réseau) ; elle n'accepte qu'une IP du réseau privé.
+        advertise_host=os.environ.get("MESH_ADVERTISE_HOST") or None,
     )

@@ -19,6 +19,8 @@ services:
       MESH_NODE_NAME: ${MESH_NODE_NAME:?nom affiché dans le catalogue}
       MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
       MESH_MAX_TRANSCODE_SLOTS: ${MESH_MAX_TRANSCODE_SLOTS:-1}
+      # Adresse à laquelle la gateway joint cet agent (elle ne voit pas toujours la vraie IP source).
+      MESH_ADVERTISE_HOST: ${MESH_TAILNET_IP}
     volumes:
       - ${MESH_MOVIES_DIR:?}:/media/films:ro
       - ${MESH_SERIES_DIR:?}:/media/series:ro

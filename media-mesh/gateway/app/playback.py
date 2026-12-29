@@ -213,7 +213,7 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         if est > remaining_kbps:
             over_budget = True  # une autre source (moins lourde) passera peut-être
             continue
-        if not await probe_node(agents.client(), src["overlay_host"], src["api_port"]):
+        if not await probe_node(agents.client(), src["overlay_host"], src["api_port"], src["node_id"]):
             log.warning("source %s : nœud %r injoignable, essai suivant", src["id"], src["node_name"])
             await asyncio.to_thread(_record_probe_failure, src["node_id"])
             continue

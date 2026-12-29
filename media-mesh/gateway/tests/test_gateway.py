@@ -314,3 +314,44 @@ def test_remove_node_cleans_catalogue_and_blocks_sync(client):
     assert b.post("/agent/v1/sync/begin", {}).status_code == 403
     assert [n["name"] for n in client.get("/api/v1/nodes").json()] == ["Agent Un"]
     assert client.delete("/api/v1/admin/nodes/inconnu", headers={"Authorization": "Bearer admin"}).status_code == 404
+
+
+def test_declared_tailnet_address_is_used_only_in_tailnet_ranges(client):
+    from app.db import connect
+
+    a = Agent(client, "Membre")
+    host = lambda: connect().execute("SELECT overlay_host FROM nodes WHERE id = ?", (a.node_id,)).fetchone()[0]  # noqa: E731
+    assert a.post("/agent/v1/heartbeat", {"advertise_host": "100.64.0.4"}).status_code == 200
+    assert host() == "100.64.0.4"
+    for bad in ("192.168.0.178", "8.8.8.8", "vigie.local", "100.128.0.1"):
+        assert a.post("/agent/v1/heartbeat", {"advertise_host": bad}).status_code == 200
+        assert host() == "testclient", bad  # adresse observée
+    assert a.post("/agent/v1/heartbeat", {"advertise_host": "fd7a:115c:a1e0::4"}).status_code == 200
+    assert host() == "fd7a:115c:a1e0::4"
+
+
+def test_probe_requires_node_identity(client):  # client : configuration (clé maître)
+    import asyncio
+
+    import httpx
+    from app.auth import node_secret, signature
+    from app.presence import probe_node
+
+    def agent_for(real_node_id):
+        def handler(request: httpx.Request) -> httpx.Response:
+            ts = int(request.headers["x-mesh-ts"])
+            ok = request.headers["x-mesh-signature"] == signature(
+                node_secret(real_node_id), "GET", request.url.path, ts, b"")
+            return httpx.Response(200, json={"node_id": real_node_id}) if ok else httpx.Response(401)
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    def anything(request):
+        return httpx.Response(200, json={"status": "ok"})
+
+    async def run():
+        assert await probe_node(agent_for("n1"), "100.64.0.4", 8787, "n1") is True
+        assert await probe_node(agent_for("n2"), "100.64.0.4", 8787, "n1") is False  # un autre agent
+        other = httpx.AsyncClient(transport=httpx.MockTransport(anything))
+        assert await probe_node(other, "172.22.0.1", 8787, "n1") is False  # un autre service
+
+    asyncio.run(run())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import sqlite3
 import uuid
@@ -32,6 +33,29 @@ class HeartbeatIn(BaseModel):
     max_transcode_slots: int = Field(default=1, ge=0, le=32)
     cpu_load: float | None = None
     scan_state: str | None = Field(default=None, max_length=40)
+    advertise_host: str | None = Field(default=None, max_length=64)
+
+
+# Plages du réseau privé Tailscale/Headscale : seule adresse qu'un agent peut déclarer.
+TAILNET_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def overlay_host(declared: str | None, observed: str | None) -> str | None:
+    """Adresse à laquelle la gateway joindra l'agent.
+
+    Par défaut l'adresse observée. Derrière un routeur de sous-réseau Tailscale, elle est remplacée par la
+    passerelle Docker (NAT) : l'agent déclare alors son IP du réseau privé, acceptée seulement dans ces
+    plages. Une adresse déclarée à tort ne sert à rien : la sonde exige la preuve d'identité du nœud.
+    """
+    if declared:
+        try:
+            ip = ipaddress.ip_address(declared)
+        except ValueError:
+            ip = None
+        if ip is not None and any(ip in net for net in TAILNET_NETS):
+            return str(ip)
+        log.warning("adresse déclarée refusée (hors réseau privé) : %r", declared)
+    return observed
 
 
 class TrackIn(BaseModel):
@@ -161,11 +185,11 @@ def heartbeat(
                 scan_state = excluded.scan_state
             """,
             {
-                **body.model_dump(),
+                **body.model_dump(exclude={"advertise_host"}),
                 "id": node_id,
                 "insert_name": body.name or f"node-{node_id[:8]}",
                 # Adresse observée plutôt que déclarée : évite qu'un agent fasse sonder un hôte arbitraire.
-                "overlay_host": request.client.host if request.client else None,
+                "overlay_host": overlay_host(body.advertise_host, request.client.host if request.client else None),
                 "ts": ts,
             },
         )

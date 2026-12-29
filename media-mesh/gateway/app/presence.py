@@ -16,6 +16,7 @@ import sqlite3
 
 import httpx
 
+from . import agents
 from .config import get_settings
 from .db import connect, now
 
@@ -64,12 +65,16 @@ def record_probe(conn: sqlite3.Connection, node_id: str, ok: bool, at: int | Non
     return row["status"] if row else None
 
 
-async def probe_node(client: httpx.AsyncClient, host: str, port: int) -> bool:
+async def probe_node(client: httpx.AsyncClient, host: str, port: int, node_id: str) -> bool:
+    """Sonde signée : réussit seulement si l'agent joint à cette adresse EST ce nœud (il vérifie la signature
+    avec son propre secret et renvoie son node_id). Un autre service, ou un autre agent, échoue."""
     url_host = f"[{host}]" if ":" in host else host
+    path = "/internal/v1/whoami"
     try:
-        r = await client.get(f"http://{url_host}:{port}/internal/v1/health", timeout=PROBE_TIMEOUT_SEC)
-        return r.status_code == 200
-    except httpx.HTTPError:
+        r = await client.get(f"http://{url_host}:{port}{path}", headers=agents.signed_headers(node_id, "GET", path),
+                             timeout=PROBE_TIMEOUT_SEC)
+        return r.status_code == 200 and r.json().get("node_id") == node_id
+    except (httpx.HTTPError, ValueError):
         return False
 
 
@@ -111,7 +116,7 @@ async def probe_loop() -> None:
         while True:
             try:
                 targets = await asyncio.to_thread(_targets)
-                oks = await asyncio.gather(*(probe_node(client, n["overlay_host"], n["api_port"]) for n in targets))
+                oks = await asyncio.gather(*(probe_node(client, n["overlay_host"], n["api_port"], n["id"]) for n in targets))
                 for name, before, after in await asyncio.to_thread(_record, list(zip(targets, oks, strict=True))):
                     if after and after != before:
                         log.warning("nœud %r : %s -> %s (sonde)", name, before, after)

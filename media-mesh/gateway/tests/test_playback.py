@@ -18,7 +18,7 @@ async def _chunks(data: bytes, size: int = 65536):
 
 
 def fake_agent(seen: list):
-    """Simule l'API interne d'un agent : santé + fichier avec Range, et vérifie la signature."""
+    """Simule l'API interne d'un agent : identité + fichier avec Range, et vérifie la signature."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         from app.auth import node_secret, signature
@@ -26,11 +26,15 @@ def fake_agent(seen: list):
         seen.append(request)
         if request.url.path == "/internal/v1/health":
             return httpx.Response(200, json={"status": "ok"})
-        node_id = request.headers.get("x-node-under-test")
         ts = int(request.headers["x-mesh-ts"])
-        expected = signature(node_secret(node_id), request.method, request.url.path, ts, request.content)
-        if request.headers["x-mesh-signature"] != expected:
+        # Le nœud visé est celui dont la signature correspond (plusieurs nœuds partagent l'hôte de test).
+        candidates = [request.headers.get("x-node-under-test"), *STATE.get("nodes", [])]
+        node_id = next((n for n in candidates if n and request.headers["x-mesh-signature"]
+                        == signature(node_secret(n), request.method, request.url.path, ts, request.content)), None)
+        if node_id is None:
             return httpx.Response(401)
+        if request.url.path == "/internal/v1/whoami":
+            return httpx.Response(200, json={"node_id": node_id})
         parts = request.url.path.split("/")
         if parts[3:4] == ["hls"]:
             sid = parts[4]
@@ -247,6 +251,7 @@ def test_play_prefers_direct_source_over_remux(env):
     c, a, _ = env
     b = Agent(c, "B")
     b.heartbeat()
+    STATE.setdefault("nodes", []).append(b.node_id)
     a.full_sync([movie("f/bbb.mkv", "Big Buck Bunny", 2008)])  # mkv -> remux pour un navigateur
     b.full_sync([mp4("f/bbb.mp4")])  # mp4 h264/aac -> direct
     t = c.get("/api/v1/titles").json()["items"][0]

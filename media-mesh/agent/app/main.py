@@ -22,7 +22,7 @@ from .scanner import ScanAborted, scan
 from .sources import sha256_file
 from .state import State
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 SYNC_BATCH_SIZE = 500
 MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
@@ -87,6 +87,7 @@ class Agent:
             "max_transcode_slots": self.cfg.max_transcode_slots,
             "cpu_load": round(load, 3) if load is not None else None,
             "scan_state": self.scan_state,
+            "advertise_host": self.cfg.advertise_host,
         }
 
     async def heartbeat_loop(self) -> None:
@@ -223,6 +224,12 @@ async def require_gateway(request: Request) -> None:
     expected = signature(secret, request.method, request.url.path, ts, await request.body())
     if not hmac.compare_digest(expected, sig):
         raise HTTPException(401, "signature gateway invalide")
+
+
+@app.get("/internal/v1/whoami", dependencies=[Depends(require_gateway)])
+def whoami():
+    """Preuve d'identité pour la sonde de la gateway : seule la signature de CE nœud est acceptée."""
+    return {"node_id": app.state.agent.client.node_id}
 
 
 def _library_roots() -> list[Path]:
