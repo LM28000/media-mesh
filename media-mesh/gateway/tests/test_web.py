@@ -227,3 +227,13 @@ def test_identity_provider_down_shows_clear_page(web):
     oidc.set_http_client(httpx.AsyncClient(transport=httpx.MockTransport(down)))
     r = c.get("/auth/login", follow_redirects=False)
     assert r.status_code == 503 and "Authentik" in r.text
+
+
+def test_offline_page_and_service_worker_are_served(web):
+    """Page d'état hors ligne (spec §6.4) : servie sans session, le service worker à la racine (portée /)."""
+    c, _ = web
+    r = c.get("/sw.js")
+    assert r.status_code == 200 and "javascript" in r.headers["content-type"] and "offline.html" in r.text
+    r = c.get("/offline.html")
+    assert r.status_code == 200 and "momentanément indisponible" in r.text and '<script src="/offline.js"' in r.text
+    assert c.get("/offline.js").status_code == 200

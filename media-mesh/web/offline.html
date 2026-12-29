@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <!-- Servie par le service worker (sw.js) quand le serveur ne répond pas ; offline.js recharge
+       l'application dès que le serveur répond de nouveau. -->
+  <title>Media Mesh — momentanément indisponible</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/offline.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Media Mesh</span>
+    </a>
+  </header>
+  <main id="view">
+    <div class="empty">
+      <h2>Media Mesh est momentanément indisponible</h2>
+      <p>Le serveur ne répond pas : maintenance ou coupure en cours. Tes films et ta progression ne sont pas perdus.</p>
+      <p class="muted">L'application revient toute seule dès que le serveur répond.</p>
+      <p><a class="btn primary" href="/">Réessayer maintenant</a></p>
+    </div>
+  </main>
+</body>
+</html>

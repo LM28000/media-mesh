@@ -35,18 +35,35 @@ class ApiError extends Error {
   constructor(status, detail) { super(typeof detail === "string" ? detail : (detail && detail.message) || `Erreur ${status}`); this.status = status; }
 }
 
+// Serveur injoignable (gateway arrêtée, tunnel coupé, réseau) : à distinguer d'un 503 de la gateway
+// elle-même (« aucune source en ligne »), qui porte un détail JSON.
+const UNAVAILABLE_MSG = "Serveur momentanément indisponible.";
+function unavailable(status) {
+  const e = new ApiError(status, UNAVAILABLE_MSG);
+  e.unavailable = true;
+  return e;
+}
+
 async function api(path, { method = "GET", body, keepalive = false } = {}) {
   const headers = { "x-mesh-client": "web" };
   if (body !== undefined) headers["content-type"] = "application/json";
-  const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive, credentials: "same-origin" });
+  let r;
+  try {
+    r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive, credentials: "same-origin" });
+  } catch {
+    throw unavailable(0);
+  }
   if (r.status === 401) {
     location.href = `/auth/login?next=${encodeURIComponent(location.pathname + location.hash)}`;
     throw new ApiError(401, "connexion requise");
   }
   if (r.status === 204) return null;
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, data.detail);
-  return data;
+  const data = await r.json().catch(() => null);
+  if (!r.ok) {
+    if ([502, 504].includes(r.status) || (r.status >= 520 && r.status <= 530) || (r.status === 503 && !(data && data.detail))) throw unavailable(r.status);
+    throw new ApiError(r.status, data && data.detail);
+  }
+  return data ?? {};
 }
 
 function fmtDuration(sec) {
@@ -140,7 +157,9 @@ const routes = [
 ];
 let cleanup = null;
 
+let retryTimer = null;
 async function route() {
+  clearTimeout(retryTimer);
   if (cleanup) { const c = cleanup; cleanup = null; await c(); }
   const hash = location.hash || "#/";
   const [path, query] = hash.split("?");
@@ -151,7 +170,14 @@ async function route() {
     const m = path.match(re);
     if (m) {
       try { await view(...m.slice(1), new URLSearchParams(query || "")); }
-      catch (e) { if (e.status !== 401) show(h("div", { class: "empty" }, h("h2", {}, "Oups"), h("p", {}, e.message))); }
+      catch (e) {
+        if (e.unavailable) {
+          show(h("div", { class: "empty" }, h("h2", {}, "Media Mesh est momentanément indisponible"),
+            h("p", {}, "Le serveur ne répond pas : maintenance ou coupure en cours. Nouvel essai automatique dans 15 secondes."),
+            h("p", {}, h("button", { class: "btn primary", type: "button", onclick: () => route() }, "Réessayer maintenant"))));
+          retryTimer = setTimeout(route, 15000);
+        } else if (e.status !== 401) show(h("div", { class: "empty" }, h("h2", {}, "Oups"), h("p", {}, e.message)));
+      }
       return;
     }
   }
@@ -495,6 +521,8 @@ async function viewServers() {
 // --- Démarrage -----------------------------------------------------------------------------------
 
 async function boot() {
+  // Page d'état hors ligne (sw.js). En HTTP hors localhost, le navigateur refuse : sans conséquence.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   try {
     const me = await api("/api/v1/me");
     document.getElementById("user").replaceChildren(
