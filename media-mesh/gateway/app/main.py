@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agents, catalog, metadata, playback, presence, stream, sync
+from . import agents, catalog, metadata, metrics, oidc, playback, presence, stream, sync
 from .auth import hash_token, require_admin
+from .config import get_settings
 from .db import connect, init_db, now
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -38,6 +45,14 @@ logging.getLogger("uvicorn.access").addFilter(MaskStreamTokens())
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    settings = get_settings()
+    if settings.dev_user:
+        logging.getLogger("mesh").warning(
+            "MESH_DEV_USER=%r : toute personne qui atteint la gateway est connectée sans mot de passe. "
+            "À n'utiliser qu'en développement.", settings.dev_user
+        )
+    if not settings.oidc_enabled and not settings.dev_user:
+        logging.getLogger("mesh").warning("OIDC non configuré : personne ne peut se connecter")
     sync.bootstrap_join_tokens()
     agents.start()
     tasks = [
@@ -57,6 +72,62 @@ app.include_router(sync.router)
 app.include_router(catalog.router)
 app.include_router(playback.router)
 app.include_router(stream.router)
+app.include_router(oidc.router)
+app.include_router(metrics.router)
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _origin(url: str | None) -> str | None:
+    if not url:
+        return None
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+@app.middleware("http")
+async def web_security(request: Request, call_next):
+    """CSRF, CORS des flux et en-têtes de sécurité.
+
+    CSRF : une requête qui modifie quelque chose et s'appuie sur le cookie de session doit porter
+    l'en-tête X-Mesh-Client. Un autre site ne peut pas l'ajouter sans pré-vérification CORS, que la
+    gateway ne lui accorde jamais. Les agents (HMAC) et l'API d'administration (Bearer) n'ont pas de cookie.
+    """
+    settings = get_settings()
+    path = request.url.path
+    app_origin = _origin(settings.public_app_url)
+    is_stream = path.startswith("/s/")
+    if is_stream and request.method == "OPTIONS":
+        resp = Response(status_code=204)
+    elif (
+        request.method in UNSAFE_METHODS
+        and oidc.SESSION_COOKIE in request.cookies
+        and request.headers.get("x-mesh-client") != "web"
+    ):
+        return JSONResponse({"detail": "requête refusée (protection CSRF)"}, status_code=403)
+    else:
+        resp = await call_next(request)
+    if is_stream:
+        # Le lecteur (hls.js) tourne sur app.<domaine> et lit les flux sur stream.<domaine>.
+        if app_origin:
+            resp.headers["access-control-allow-origin"] = app_origin
+            resp.headers["vary"] = "Origin"
+        resp.headers["access-control-allow-headers"] = "Range"
+        resp.headers["access-control-expose-headers"] = "Content-Range, Content-Length, Accept-Ranges"
+        resp.headers["referrer-policy"] = "no-referrer"
+        return resp
+    resp.headers.setdefault("x-content-type-options", "nosniff")
+    resp.headers.setdefault("referrer-policy", "same-origin")
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        stream_origin = _origin(settings.public_stream_url) or ""
+        resp.headers["content-security-policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data: https://image.tmdb.org; "
+            f"media-src 'self' blob: {stream_origin}; connect-src 'self' {stream_origin}; "
+            "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        ).replace("  ", " ")
+        resp.headers["x-frame-options"] = "DENY"
+    return resp
 
 
 @app.get("/healthz", include_in_schema=False)
@@ -82,3 +153,11 @@ def create_join_token(body: JoinTokenIn) -> dict:
     finally:
         conn.close()
     return {"join_token": token, "expires_in_hours": body.ttl_hours}
+
+
+# Interface web (SPA), servie en dernier : toutes les routes ci-dessus restent prioritaires.
+_web_dir = Path(os.environ.get("MESH_WEB_DIR", "/srv/web"))
+if not _web_dir.is_dir():
+    _web_dir = Path(__file__).resolve().parents[2] / "web"  # dépôt (développement, tests)
+if _web_dir.is_dir():
+    app.mount("/", StaticFiles(directory=_web_dir, html=True), name="web")

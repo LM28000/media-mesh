@@ -9,7 +9,9 @@ x-agent: &agent
 
 services:
   gateway:
-    build: ./gateway
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
     restart: unless-stopped
     environment:
       MESH_DB_PATH: /data/gateway.db
@@ -18,7 +20,10 @@ services:
       MESH_BOOTSTRAP_JOIN_TOKENS: dev-join-token-1,dev-join-token-2
       MESH_OFFLINE_AFTER_SEC: "45"
       TMDB_API_KEY: ${TMDB_API_KEY:-}
-      MESH_DEV_USER: louis  # compte unique en attendant l'OIDC (Jalon 5)
+      MESH_DEV_USER: louis  # dev uniquement : connecté sans mot de passe
+      MESH_MAX_STREAMS_PER_USER: "20"  # les scripts de test partagent le compte de dev
+      MESH_EGRESS_BUDGET_MBPS: ${MESH_EGRESS_BUDGET_MBPS:-500}  # check-jalon5 le réduit le temps du test
+      MESH_COOKIE_SECURE: "false"  # dev en HTTP
     volumes:
       - gateway-data:/data
     ports:

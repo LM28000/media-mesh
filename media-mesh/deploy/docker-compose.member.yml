@@ -1,0 +1,35 @@
+# Serveur d'un membre : l'agent seul. Prérequis : la machine a rejoint le tailnet (Headscale)
+# avec le tag tag:mesh-agent, et l'admin du réseau t'a donné un jeton d'enrôlement à usage unique.
+#
+#   MESH_JOIN_TOKEN=… MESH_NODE_NAME="Paul" MESH_TAILNET_IP=$(tailscale ip -4) \
+#   MESH_MOVIES_DIR=/chemin/films MESH_SERIES_DIR=/chemin/series \
+#   docker compose -f deploy/docker-compose.member.yml up -d --build
+#
+# L'agent n'écoute que sur l'IP tailnet : seule la gateway (via le tailnet) peut lui parler,
+# et chacune de ses requêtes est signée (HMAC).
+name: media-mesh-agent
+
+services:
+  agent:
+    build: ../agent
+    restart: unless-stopped
+    environment:
+      MESH_GATEWAY_URLS: ${MESH_GATEWAY_URLS:-http://100.64.0.1:8788}
+      MESH_JOIN_TOKEN: ${MESH_JOIN_TOKEN:?jeton donné par l'admin}
+      MESH_NODE_NAME: ${MESH_NODE_NAME:?nom affiché dans le catalogue}
+      MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
+      MESH_MAX_TRANSCODE_SLOTS: ${MESH_MAX_TRANSCODE_SLOTS:-1}
+    volumes:
+      - ${MESH_MOVIES_DIR:?}:/media/films:ro
+      - ${MESH_SERIES_DIR:?}:/media/series:ro
+      - agent-state:/state
+    ports:
+      - "${MESH_TAILNET_IP:?tailscale ip -4}:8787:8787"
+    tmpfs:
+      - /tmp/mesh-hls:size=4g,uid=10001
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  agent-state:

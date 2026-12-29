@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import agents, tokens
+from . import agents, metrics, tokens
 from .config import get_settings
 from .db import connect, get_conn, now, transaction
 from .presence import probe_node, record_probe
@@ -31,6 +31,11 @@ TOKEN_TTL_SEC = 12 * 3600
 SESSION_IDLE_SEC = 3 * 3600
 COMPLETED_RATIO = 0.92
 LOW_BANDWIDTH_KBPS = 6000
+# Une session compte dans le budget si elle a montré un signe de vie récemment (ping du lecteur web
+# toutes les 30 s, requêtes de flux mises à jour toutes les 60 s).
+ACTIVE_WINDOW_SEC = 180
+TRANSCODE_KBPS = {"h264-1080": 8500, "h264-720": 4500}
+DEFAULT_KBPS = 8000
 
 
 class PlayIn(BaseModel):
@@ -72,6 +77,42 @@ def transcode_profile(src: sqlite3.Row | dict, body: PlayIn) -> str:
     if (body.max_kbps and body.max_kbps < LOW_BANDWIDTH_KBPS) or (src["height"] or 0) <= 720:
         return "h264-720"
     return "h264-1080"
+
+
+def estimated_kbps(src: sqlite3.Row | dict, mode: str, profile: str | None, download: bool) -> int:
+    """Débit réservé dans le budget de sortie pour cette lecture."""
+    if download:
+        return get_settings().download_max_kbps
+    if mode == "transcode":
+        return TRANSCODE_KBPS.get(profile or "", DEFAULT_KBPS)
+    return (src["bitrate_kbps"] or DEFAULT_KBPS) + (200 if mode == "remux" else 0)
+
+
+def admission_usage(conn: sqlite3.Connection, user_id: str) -> dict:
+    since = now() - ACTIVE_WINDOW_SEC
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS streams,
+               COALESCE(SUM(est_kbps), 0) AS reserved_kbps,
+               COALESCE(SUM(mode = 'download'), 0) AS downloads,
+               COALESCE(SUM(user_id = ? AND mode != 'download'), 0) AS user_streams
+        FROM playback_sessions WHERE ended_at IS NULL AND last_activity >= ?
+        """,
+        (user_id, since),
+    ).fetchone()
+    return dict(row)
+
+
+def admission_refusal(usage: dict, download: bool) -> tuple[int, str, str] | None:
+    """Refus indépendant de la source choisie : (statut HTTP, raison, message) ou None."""
+    s = get_settings()
+    if download and usage["downloads"] >= s.max_downloads:
+        return 503, "downloads", f"{s.max_downloads} téléchargements déjà en cours, réessayer plus tard"
+    if not download and usage["user_streams"] >= s.max_streams_per_user:
+        return 429, "user_streams", f"limite de {s.max_streams_per_user} lectures simultanées par personne atteinte"
+    if not download and usage["streams"] >= s.max_streams:
+        return 503, "streams", "trop de lectures en cours sur le réseau, réessayer dans quelques minutes"
+    return None
 
 
 def _load_candidates(item_id: str) -> tuple[sqlite3.Row | None, list[sqlite3.Row], dict[str, list[sqlite3.Row]]]:
@@ -148,17 +189,35 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         return (MODE_RANK[mode], busy, -(src["upload_mbps"] or 0), -(src["height"] or 0))
 
     ranked = sorted(((decide_mode(r, tracks.get(r["id"], []), body), r) for r in rows), key=rank)
+
+    def _usage() -> dict:
+        conn = connect()
+        try:
+            return admission_usage(conn, user["id"])
+        finally:
+            conn.close()
+
+    usage = await asyncio.to_thread(_usage)
+    refusal = admission_refusal(usage, body.download)
+    if refusal:
+        metrics.PLAY_REJECTIONS.labels(refusal[1]).inc()
+        raise HTTPException(refusal[0], refusal[2])
+    remaining_kbps = get_settings().egress_budget_kbps - usage["reserved_kbps"]
+
     session_id = str(uuid.uuid4())
-    chosen: tuple[str, str | None, sqlite3.Row] | None = None
-    slots_full = False
+    chosen: tuple[str, str | None, sqlite3.Row, int] | None = None
+    slots_full = over_budget = False
     for mode, src in ranked:
+        profile = None if mode not in HLS_MODES else ("remux" if mode == "remux" else transcode_profile(src, body))
+        est = estimated_kbps(src, mode, profile, body.download)
+        if est > remaining_kbps:
+            over_budget = True  # une autre source (moins lourde) passera peut-être
+            continue
         if not await probe_node(agents.client(), src["overlay_host"], src["api_port"]):
             log.warning("source %s : nœud %r injoignable, essai suivant", src["id"], src["node_name"])
             await asyncio.to_thread(_record_probe_failure, src["node_id"])
             continue
-        profile = None
         if mode in HLS_MODES:
-            profile = "remux" if mode == "remux" else transcode_profile(src, body)
             try:
                 if not await start_agent_session(src, src["node_id"], session_id, src["id"], mode, profile):
                     log.info("nœud %r : plus d'emplacement pour %s, essai suivant", src["node_name"], mode)
@@ -167,30 +226,46 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
             except httpx.HTTPError as exc:
                 log.warning("nœud %r : session %s refusée (%s), essai suivant", src["node_name"], mode, exc)
                 continue
-        chosen = (mode, profile, src)
+        chosen = (mode, profile, src, est)
         break
     if chosen is None:
         if slots_full:
+            metrics.PLAY_REJECTIONS.labels("transcode_slots").inc()
             raise HTTPException(503, "tous les emplacements de transcodage sont occupés, réessayer dans quelques minutes")
+        if over_budget:
+            metrics.PLAY_REJECTIONS.labels("egress_budget").inc()
+            raise HTTPException(503, "débit du réseau saturé, réessayer dans quelques minutes")
+        metrics.PLAY_REJECTIONS.labels("unreachable").inc()
         raise HTTPException(503, "aucune source joignable pour cet élément")
 
-    mode, profile, src = chosen
+    mode, profile, src, est = chosen
     session_mode = "download" if body.download else mode
     player = "download" if body.download else body.player
     ts = now()
 
-    def _create() -> None:
+    def _create() -> int:
         conn = connect()
         try:
             conn.execute(
                 "INSERT INTO playback_sessions(id, user_id, source_id, item_id, mode, player, profile, est_kbps, "
                 "started_at, last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (session_id, user["id"], src["id"], item_id, session_mode, player, profile, src["bitrate_kbps"] or 0, ts, ts),
+                (session_id, user["id"], src["id"], item_id, session_mode, player, profile, est, ts, ts),
             )
+            wp = conn.execute(
+                "SELECT position_sec, completed FROM watch_progress WHERE user_id = ? AND item_id = ?", (user["id"], item_id)
+            ).fetchone()
+            t = conn.execute("SELECT title, kind FROM titles WHERE id = ?", (item["title_id"],)).fetchone()
+            label = t["title"] if t else ""
+            if item["season_number"] is not None:
+                label += f" · S{item['season_number']:02d}E{item['episode_number']:02d}"
+                if item["episode_title"]:
+                    label += f" · {item['episode_title']}"
+            return (wp["position_sec"] if wp and not wp["completed"] else 0), label
         finally:
             conn.close()
 
-    await asyncio.to_thread(_create)
+    resume, display_title = await asyncio.to_thread(_create)
+    metrics.PLAYS.labels(session_mode).inc()
     token, exp = tokens.issue(session_id, src["id"], session_mode, TOKEN_TTL_SEC, profile)
     log.info("lecture %s : source %s sur %r (%s %s)", session_id, src["id"], src["node_name"], session_mode, profile or "")
     return {
@@ -200,6 +275,8 @@ async def play(item_id: str, body: PlayIn, request: Request, user: sqlite3.Row =
         "node_name": src["node_name"],
         "source_id": src["id"],
         "duration_sec": item["duration_sec"],
+        "resume_position_sec": resume,
+        "title": display_title,
         "expires_at": exp,
         "alternatives": len(rows) - 1,
         **_urls(request, token, session_mode),
@@ -332,3 +409,31 @@ async def integrity(source_id: str, user: sqlite3.Row = Depends(current_user)) -
         await asyncio.to_thread(_store)
         return {"status": "done", "sha256": result["sha256"], "size_bytes": row["size_bytes"]}
     return {"status": "pending", "size_bytes": row["size_bytes"]}
+
+
+@router.get("/me")
+def me(user: sqlite3.Row = Depends(current_user)) -> dict:
+    return {"id": user["id"], "name": user["display_name"], "role": user["role"]}
+
+
+@router.get("/me/continue")
+def continue_watching(user: sqlite3.Row = Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    """Éléments commencés et non terminés, les plus récents d'abord."""
+    rows = conn.execute(
+        """
+        SELECT w.item_id, w.position_sec, w.updated_at, i.duration_sec, i.season_number, i.episode_number,
+               i.episode_title, t.id AS title_id, t.title, t.kind, t.year, t.poster_path
+        FROM watch_progress w JOIN items i ON i.id = w.item_id JOIN titles t ON t.id = i.title_id
+        WHERE w.user_id = ? AND w.completed = 0 AND w.position_sec > 30
+        ORDER BY w.updated_at DESC LIMIT 20
+        """,
+        (user["id"],),
+    ).fetchall()
+    return [
+        {
+            **{k: r[k] for k in ("item_id", "position_sec", "duration_sec", "title_id", "title", "kind", "year",
+                                  "season_number", "episode_number", "episode_title")},
+            "poster_url": f"https://image.tmdb.org/t/p/w342{r['poster_path']}" if r["poster_path"] else None,
+        }
+        for r in rows
+    ]

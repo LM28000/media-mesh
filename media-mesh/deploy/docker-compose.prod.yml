@@ -1,0 +1,74 @@
+# Production sur le serveur maison : la gateway + l'agent local.
+#   cp deploy/.env.example deploy/.env   # puis remplir les valeurs (chmod 600)
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+#
+# Réseau :
+#   - la gateway écoute sur l'IP du LAN (Cloudflare Tunnel et reverse proxy local)
+#     et sur l'IP tailnet (agents des autres membres). Jamais sur 0.0.0.0.
+#   - l'agent local n'est joignable que par la gateway, sur le réseau Docker du projet.
+name: media-mesh
+
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      MESH_DB_PATH: /data/gateway.db
+      MESH_MASTER_KEY: ${MESH_MASTER_KEY:?openssl rand -hex 32}
+      MESH_ADMIN_TOKEN: ${MESH_ADMIN_TOKEN:?openssl rand -hex 24}
+      MESH_BOOTSTRAP_JOIN_TOKENS: ${MESH_LOCAL_JOIN_TOKEN:?openssl rand -hex 24}
+      MESH_PUBLIC_APP_URL: https://app.du-cray.eu
+      MESH_PUBLIC_STREAM_URL: https://stream.du-cray.eu
+      OIDC_ISSUER: ${OIDC_ISSUER:?https://auth.du-cray.eu/application/o/media-mesh/}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      OIDC_USERS_GROUP: media-mesh-users
+      OIDC_ADMINS_GROUP: media-mesh-admins
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      MESH_METRICS_TOKEN: ${MESH_METRICS_TOKEN:?openssl rand -hex 24}
+      # Débit montant mesuré ≈ 760 Mb/s : on en réserve 500 pour le réseau, le reste pour le foyer.
+      MESH_EGRESS_BUDGET_MBPS: ${MESH_EGRESS_BUDGET_MBPS:-500}
+      MESH_MAX_CONCURRENT_STREAMS: "30"
+      MESH_MAX_STREAMS_PER_USER: "2"
+      MESH_MAX_CONCURRENT_DOWNLOADS: "2"
+      MESH_DOWNLOAD_MAX_MBPS: "50"
+      # Pas de MESH_DEV_USER en production : connexion par Authentik obligatoire.
+    volumes:
+      - gateway-data:/data
+    ports:
+      - "${MESH_LAN_IP:?192.168.0.75}:8788:8788"
+      - "${MESH_TAILNET_IP:?100.64.0.1}:8788:8788"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8788/healthz')"]
+      interval: 30s
+      timeout: 3s
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  agent:
+    build: ../agent
+    restart: unless-stopped
+    depends_on: [gateway]
+    environment:
+      MESH_GATEWAY_URLS: http://gateway:8788
+      MESH_JOIN_TOKEN: ${MESH_LOCAL_JOIN_TOKEN}
+      MESH_NODE_NAME: ${MESH_LOCAL_NODE_NAME:-Maison}
+      MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
+      MESH_MAX_TRANSCODE_SLOTS: "1"   # pas de GPU : 1 transcodage 1080p à la fois
+      MESH_MAX_REMUX_SESSIONS: "4"
+    volumes:
+      # À REMPLIR : chemins de TES films et séries sur l'hôte, montés en lecture seule.
+      # Seuls des contenus que tu as le droit de partager (charte, spec §0).
+      - ${MESH_LOCAL_MOVIES_DIR:?chemin des films à partager}:/media/films:ro
+      - ${MESH_LOCAL_SERIES_DIR:?chemin des séries à partager}:/media/series:ro
+      - agent-state:/state
+    tmpfs:
+      - /tmp/mesh-hls:size=4g,uid=10001
+    logging: *logging
+
+volumes:
+  gateway-data:
+  agent-state:

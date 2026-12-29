@@ -370,8 +370,9 @@ Choix V1 : **une seule gateway, mais remplaçable en quelques minutes**. On ne d
 
 ### 7.2 Authentification
 
-- *(Jalons 3 et 4 : compte de développement unique `MESH_DEV_USER`, remplacé par l'OIDC au Jalon 5.)*
-- **Utilisateurs** : OIDC Authentik, avec un groupe `media-mesh-users`. Le compte local est créé à la première connexion. Session par cookie `HttpOnly`.
+- *(Dev seulement : compte unique `MESH_DEV_USER`, absent du compose de production.)*
+- **Utilisateurs** : OIDC Authentik (code d'autorisation + PKCE, id_token vérifié : signature RSA/EC, émetteur, audience, nonce). Accès réservé au groupe `media-mesh-users` ; le groupe `media-mesh-admins` donne le rôle admin. Le compte local est créé à la première connexion. Session côté serveur (cookie `HttpOnly`, `Secure`, `SameSite=Lax`, 30 jours glissants). La déconnexion passe par la fin de session d'Authentik, sinon l'utilisateur serait reconnecté aussitôt.
+- **Interface web** : les requêtes d'écriture authentifiées par cookie exigent l'en-tête `x-mesh-client: web` (CSRF) ; CSP stricte (aucun script en ligne), `X-Frame-Options: DENY`. Les flux de `stream.` autorisent uniquement l'origine `app.` (CORS).
 - **Agents** : l'administrateur crée un **jeton d'enrôlement** à usage unique (`POST /api/v1/admin/join-tokens`), que le membre place dans la configuration de son agent (`MESH_JOIN_TOKEN`). Au premier démarrage, l'agent appelle `POST /agent/v1/enroll` et reçoit `node_id` + secret, qu'il conserve. Le secret est **dérivé de la clé maître** de la gateway : la gateway ne stocke aucun secret, et une gateway reconstruite avec la même clé reconnaît les agents existants. Toutes les requêtes dans les deux sens sont signées par HMAC sur `méthode + chemin + horodatage` (tolérance de 60 s).
 - **L'agent écoute uniquement sur son IP du réseau privé**, jamais sur `0.0.0.0`.
 
@@ -433,12 +434,12 @@ media-mesh/
 
 | # | Jalon | Critère de réussite (vérifiable) |
 |---|---|---|
-| **0** | **Cadrage** | ✅ Débit mesuré (760/940 Mb/s) ; ✅ domaine `du-cray.eu` ; ✅ redirection de port possible ; ⬜ emplacement du reverse proxy confirmé ; ⬜ clé TMDB obtenue. |
+| **0** | **Cadrage** | ✅ Débit mesuré (760/940 Mb/s) ; ✅ domaine `du-cray.eu` ; ✅ redirection de port possible ; ✅ reverse proxy sur le réseau local ; ✅ clé TMDB obtenue. |
 | **1** ✅ | **Infrastructure de dev, catalogue films et séries** | `docker compose -f docker-compose.dev.yml up` → 2 agents `online` ; `GET /api/v1/titles` liste les films **et** une série avec ses épisodes, identifiés dans TMDB ; un même film présent sur les 2 agents (deux fichiers différents) n'apparaît **qu'une fois**, avec 2 sources. |
 | **2** ✅ | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. *Ajouté : la gateway retrouve ses agents seule après une coupure, et reconstruit son catalogue après la perte de sa base (`scripts/check-jalon2.py`).* |
 | **3** ✅ | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
 | **4** ✅ | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
-| **5** | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. |
+| **5** 🟡 | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. *Fait et vérifié en dev (`scripts/check-jalon5.py`, interface web testée dans Chrome) ; reste la mise en production : [`media-mesh/deploy/EXPOSITION.md`](media-mesh/deploy/EXPOSITION.md).* |
 | **6** | **Règles d'accès et premier serveur externe** | Politique Headscale appliquée (le serveur du membre ne peut joindre que `gateway:8788`, à vérifier avec `nc`) ; son contenu apparaît dans le catalogue et se lit à distance. |
 
 ---
@@ -468,6 +469,6 @@ media-mesh/
 ## 12. Questions encore ouvertes
 
 1. ~~Débit montant~~ → 760 Mb/s.
-2. ~~Domaine~~ → `du-cray.eu`. Où se trouve le reverse proxy existant (même réseau local ou serveur distant) ?
+2. ~~Domaine~~ → `du-cray.eu`. ~~Reverse proxy~~ → sur le réseau local.
 3. Faut-il des bibliothèques restreintes (par exemple des contenus visibles seulement par certains utilisateurs) ? Non prévu en V1.
 4. Combien d'emplacements de transcodage prévoir sur le serveur de Louis, sachant que Tdarr tourne déjà dessus ?

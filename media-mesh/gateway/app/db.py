@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from .config import get_settings
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Migrations appliquées dans l'ordre au-dessus du schéma de base (version 1).
 MIGRATIONS: dict[int, str] = {
@@ -27,6 +27,18 @@ MIGRATIONS: dict[int, str] = {
     4: """
     ALTER TABLE playback_sessions ADD COLUMN profile TEXT;
     CREATE INDEX ix_sessions_active ON playback_sessions(last_activity) WHERE ended_at IS NULL;
+    """,
+    5: """
+    CREATE TABLE web_sessions (
+        id_hash     TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at  INTEGER NOT NULL,
+        expires_at  INTEGER NOT NULL,
+        last_seen   INTEGER NOT NULL
+    );
+    CREATE INDEX ix_web_sessions_user ON web_sessions(user_id);
+    ALTER TABLE users ADD COLUMN email TEXT;
+    ALTER TABLE users ADD COLUMN last_login_at INTEGER;
     """,
 }
 

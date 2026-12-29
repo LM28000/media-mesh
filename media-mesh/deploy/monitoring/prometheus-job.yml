@@ -1,0 +1,9 @@
+# À ajouter sous `scrape_configs:` dans /docker/services/core-ops/monitoring/prometheus.yml
+# Le fichier du jeton contient la valeur de MESH_METRICS_TOKEN (deploy/.env), sans retour à la ligne.
+  - job_name: 'media-mesh'
+    scrape_interval: 30s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/media-mesh-metrics-token
+    static_configs:
+      - targets: ['192.168.0.75:8788']

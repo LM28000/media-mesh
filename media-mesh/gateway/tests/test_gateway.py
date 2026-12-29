@@ -13,6 +13,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("MESH_MASTER_KEY", MASTER)
     monkeypatch.setenv("MESH_ADMIN_TOKEN", "admin")
     monkeypatch.setenv("MESH_BOOTSTRAP_JOIN_TOKENS", "join-token-dev")
+    monkeypatch.setenv("MESH_DEV_USER", "louis")
     monkeypatch.delenv("TMDB_API_KEY", raising=False)
     from app.config import get_settings
 

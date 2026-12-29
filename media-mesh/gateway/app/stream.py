@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import sqlite3
+import time
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -14,7 +15,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from . import agents, tokens
+from . import agents, metrics, tokens
+from .config import get_settings
 from .db import connect, now
 from .playback import HLS_MODES, SESSION_IDLE_SEC, start_agent_session
 
@@ -67,6 +69,35 @@ def download_filename(src: sqlite3.Row) -> str:
     return re.sub(r'[\\/:*?"<>|]+', " ", name).strip() + ext
 
 
+def _touch(session_id: str) -> None:
+    conn = connect()
+    try:
+        conn.execute(
+            "UPDATE playback_sessions SET last_activity = ? WHERE id = ? AND ended_at IS NULL", (now(), session_id)
+        )
+    finally:
+        conn.close()
+
+
+async def relay(upstream: httpx.Response, session_id: str, kind: str, max_kbps: int | None = None):
+    """Relaie le flux en comptant les octets, en bridant les téléchargements et en gardant la session
+    active pendant les longs transferts (un téléchargement est une seule requête qui peut durer une heure)."""
+    sent = 0
+    started = last_touch = time.monotonic()
+    async for chunk in upstream.aiter_raw():
+        yield chunk
+        sent += len(chunk)
+        metrics.STREAM_BYTES.labels(kind).inc(len(chunk))
+        t = time.monotonic()
+        if t - last_touch > ACTIVITY_THROTTLE_SEC:
+            last_touch = t
+            await asyncio.to_thread(_touch, session_id)
+        if max_kbps:
+            ahead = sent * 8 / (max_kbps * 1000) - (t - started)
+            if ahead > 0.05:
+                await asyncio.sleep(ahead)
+
+
 async def _authorize(token: str) -> tuple[dict, sqlite3.Row]:
     try:
         claims = tokens.verify(token)
@@ -111,8 +142,12 @@ async def stream_file(token: str, request: Request, dl: int = 0):
     out["cache-control"] = "private, no-store"
     if dl:
         out["content-disposition"] = f"attachment; filename*=UTF-8''{quote(download_filename(src))}"
+    throttle = get_settings().download_max_kbps if claims.get("m") == "download" else None
     return StreamingResponse(
-        upstream.aiter_raw(), status_code=upstream.status_code, headers=out, background=BackgroundTask(upstream.aclose)
+        relay(upstream, claims["sid"], "file", throttle),
+        status_code=upstream.status_code,
+        headers=out,
+        background=BackgroundTask(upstream.aclose),
     )
 
 
@@ -148,4 +183,6 @@ async def stream_hls(token: str, name: str):
         raise HTTPException(504 if upstream.status_code == 504 else 502, "segment indisponible sur le serveur source")
     out = {k: upstream.headers[k] for k in ("content-type", "content-length") if k in upstream.headers}
     out["cache-control"] = "no-cache" if name.endswith(".m3u8") else "private, max-age=3600"
-    return StreamingResponse(upstream.aiter_raw(), status_code=200, headers=out, background=BackgroundTask(upstream.aclose))
+    return StreamingResponse(
+        relay(upstream, claims["sid"], "hls"), status_code=200, headers=out, background=BackgroundTask(upstream.aclose)
+    )

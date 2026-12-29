@@ -1,0 +1,20 @@
+// Politique Headscale pour le Jalon 6 (spec §7.1). BROUILLON : ne pas appliquer sans test.
+// Activer une politique coupe tout ce qui n'est pas autorisé ci-dessous.
+//
+// Attention : un appareil tagué perd l'identité de son utilisateur. Une fois le serveur maison tagué
+// tag:mesh-gateway, il n'est plus couvert par la règle « admin@ » en tant que source : vérifier
+// qu'aucun de ses services n'a besoin d'initier une connexion vers tes autres appareils.
+{
+  "tagOwners": {
+    "tag:mesh-gateway": ["admin@"],
+    "tag:mesh-agent": ["admin@"],
+  },
+  "acls": [
+    // Tes appareils gardent leurs accès actuels.
+    { "action": "accept", "src": ["admin@"], "dst": ["*:*"] },
+    // La gateway appelle l'API des agents (santé, fichiers, HLS).
+    { "action": "accept", "src": ["tag:mesh-gateway"], "dst": ["tag:mesh-agent:8787"] },
+    // Les agents envoient heartbeat et synchronisation à la gateway. Rien d'autre.
+    { "action": "accept", "src": ["tag:mesh-agent"], "dst": ["tag:mesh-gateway:8788"] },
+  ],
+}

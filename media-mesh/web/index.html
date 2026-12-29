@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Media Mesh</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e5a00d'/%3E%3Cpath d='M12 9l12 7-12 7z' fill='%23111'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/vendor/hls-1.7.5.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Media Mesh</span>
+    </a>
+    <nav class="nav">
+      <a href="#/" data-nav="catalog">Catalogue</a>
+      <a href="#/servers" data-nav="servers">Serveurs</a>
+    </nav>
+    <form class="search" id="search-form" role="search">
+      <input id="search" type="search" placeholder="Rechercher un film, une série…" autocomplete="off" aria-label="Rechercher">
+    </form>
+    <div class="user" id="user"></div>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

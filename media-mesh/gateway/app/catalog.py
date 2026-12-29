@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .db import get_conn
 from .library import normalize, resolution_label
+from .users import current_user
 
-router = APIRouter(prefix="/api/v1", tags=["catalogue"])
+router = APIRouter(prefix="/api/v1", tags=["catalogue"], dependencies=[Depends(current_user)])
 
 POSTER_BASE = "https://image.tmdb.org/t/p/w342"
 
