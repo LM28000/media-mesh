@@ -167,3 +167,9 @@ rm /tmp/gateway.db
 
 `MESH_MASTER_KEY` (dans `deploy/.env`) doit être la même qu'au moment de la sauvegarde : les
 secrets des agents en sont dérivés. Garde une copie de `deploy/.env` dans ton gestionnaire de mots de passe.
+
+**Exercice de restauration (2026-12-29, réussi).** La sauvegarde nocturne a été restaurée avec la
+procédure ci-dessus dans une gateway jetable (projet Compose `mm-restore`, volume dédié, écoute sur
+`127.0.0.1:18799` seulement) : comptes, serveurs, progression, sessions web, 578 titres et 727 sources
+identiques à la prod ; avec la même `MESH_MASTER_KEY`, la gateway restaurée s'authentifie auprès de
+l'agent « Maison » (sonde signée `whoami` réussie). À refaire après chaque changement du schéma de la base.
