@@ -21,7 +21,6 @@ class Settings:
     node_name: str
     libraries: tuple[Library, ...]
     state_dir: str
-    advertise_host: str
     api_port: int
     heartbeat_sec: int
     scan_interval_sec: int
@@ -61,7 +60,6 @@ def get_settings() -> Settings:
         node_name=os.environ.get("MESH_NODE_NAME", "Serveur sans nom"),
         libraries=libraries,
         state_dir=os.environ.get("MESH_STATE_DIR", "/state"),
-        advertise_host=os.environ.get("MESH_ADVERTISE_HOST", "127.0.0.1"),
         api_port=int(os.environ.get("MESH_API_PORT", "8787")),
         heartbeat_sec=int(os.environ.get("MESH_HEARTBEAT_SEC", "15")),
         scan_interval_sec=int(os.environ.get("MESH_SCAN_INTERVAL_SEC", "1800")),

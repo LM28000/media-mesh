@@ -141,7 +141,7 @@ def test_dedup_movies_and_series_across_nodes(client):
 
 def test_presence_and_availability(client):
     from app.db import connect
-    from app.sync import mark_stale_nodes_offline
+    from app.presence import mark_stale_nodes_offline
 
     a, b = Agent(client, "A"), Agent(client, "B")
     a.heartbeat()
@@ -151,7 +151,7 @@ def test_presence_and_availability(client):
 
     conn = connect()
     conn.execute("UPDATE nodes SET last_heartbeat = last_heartbeat - 100 WHERE id = ?", (a.node_id,))
-    assert mark_stale_nodes_offline(conn, 45) == 1
+    assert mark_stale_nodes_offline(conn, 45) == ["A"]
     conn.close()
 
     nodes = {n["name"]: n for n in client.get("/api/v1/nodes").json()}
@@ -228,3 +228,59 @@ def test_merge_titles_on_same_tmdb(client):
     # Un nouveau scan avec l'ancien nom retombe sur la fiche fusionnée (via les alias).
     a.full_sync([movie("f/1.mkv", "Big Buck Bunny", 2008), movie("f/2.mkv", "Big Buck Bunny", None)])
     assert len(client.get("/api/v1/titles").json()["items"]) == 1
+
+
+def test_probe_degrades_and_recovers(client):
+    from app.db import connect
+    from app.presence import DEGRADE_AFTER_FAILURES, nodes_to_probe, record_probe
+
+    a = Agent(client, "A")
+    a.heartbeat()
+    conn = connect()
+    target = nodes_to_probe(conn)[0]
+    assert target["overlay_host"] == "testclient"  # adresse observée, pas déclarée
+    for _ in range(DEGRADE_AFTER_FAILURES - 1):
+        assert record_probe(conn, a.node_id, ok=False) == "online"  # une seule erreur ne suffit pas
+    assert record_probe(conn, a.node_id, ok=False) == "degraded"
+    conn.close()
+
+    a.full_sync([movie("f/1.mkv", "One", 2001)])
+    a.heartbeat()  # un heartbeat ne lève pas « degraded »
+    assert client.get("/api/v1/nodes").json()[0]["status"] == "degraded"
+    assert client.get("/api/v1/titles").json()["items"][0]["available"] is False
+
+    conn = connect()
+    assert record_probe(conn, a.node_id, ok=True) == "online"
+    conn.close()
+    assert client.get("/api/v1/titles").json()["items"][0]["available"] is True
+
+
+def test_offline_node_is_not_probed(client):
+    from app.db import connect
+    from app.presence import mark_stale_nodes_offline, nodes_to_probe
+
+    a = Agent(client, "A")
+    a.heartbeat()
+    conn = connect()
+    mark_stale_nodes_offline(conn, 45, at=10**10)
+    assert nodes_to_probe(conn) == []
+    conn.close()
+
+
+def test_migration_from_v1(tmp_path):
+    import sqlite3
+
+    from app.db import SCHEMA, SCHEMA_VERSION, init_db
+
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA)
+    old.execute("PRAGMA user_version = 1")
+    old.execute("INSERT INTO nodes(id, name, created_at) VALUES ('n1', 'Ancien', 0)")
+    old.commit()
+    old.close()
+    init_db(path)
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert conn.execute("SELECT name, probe_failures FROM nodes").fetchone() == ("Ancien", 0)
+    conn.close()

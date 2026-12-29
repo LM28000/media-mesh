@@ -10,11 +10,11 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from . import catalog, metadata, sync
+from . import catalog, metadata, presence, sync
 from .auth import hash_token, require_admin
 from .db import connect, init_db, now
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -23,7 +23,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 async def lifespan(app: FastAPI):
     init_db()
     sync.bootstrap_join_tokens()
-    tasks = [asyncio.create_task(sync.presence_loop()), asyncio.create_task(metadata.enrichment_loop())]
+    tasks = [
+        asyncio.create_task(presence.presence_loop()),
+        asyncio.create_task(presence.probe_loop()),
+        asyncio.create_task(metadata.enrichment_loop()),
+    ]
     yield
     for t in tasks:
         t.cancel()

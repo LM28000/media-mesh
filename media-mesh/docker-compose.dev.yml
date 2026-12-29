@@ -29,7 +29,6 @@ services:
       MESH_GATEWAY_URLS: http://gateway:8788
       MESH_JOIN_TOKEN: dev-join-token-1
       MESH_NODE_NAME: Agent Un
-      MESH_ADVERTISE_HOST: agent-1
       MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
       MESH_SCAN_INTERVAL_SEC: "300"
     volumes:
@@ -43,7 +42,6 @@ services:
       MESH_GATEWAY_URLS: http://gateway:8788
       MESH_JOIN_TOKEN: dev-join-token-2
       MESH_NODE_NAME: Agent Deux
-      MESH_ADVERTISE_HOST: agent-2
       MESH_LIBRARIES: films|movie|/media/films;series|series|/media/series
       MESH_SCAN_INTERVAL_SEC: "300"
     volumes:

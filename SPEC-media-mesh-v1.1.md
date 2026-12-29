@@ -340,7 +340,7 @@ Choix V1 : **une seule gateway, mais remplaçable en quelques minutes**. On ne d
 |---|---|
 | Catalogue et lecture | Indisponibles. L'interface affiche une page d'état claire, servie par Cloudflare ou Uptime Kuma, plutôt qu'une erreur. |
 | Lectures en cours | Coupées. Le lecteur web réessaie automatiquement pendant 5 min et reprend à la même position. |
-| Agents | Continuent de scanner ; heartbeats envoyés avec un délai croissant (jusqu'à 60 s) ; se resynchronisent tout seuls au retour de la gateway. |
+| Agents | Continuent de scanner ; heartbeats envoyés avec un délai croissant (jusqu'à 20 s) ; se resynchronisent tout seuls au retour de la gateway. |
 
 **Les règles qui rendent la gateway remplaçable (obligatoires dès la V1) :**
 1. **Presque tout l'état est reconstructible.** Le catalogue, les sources et la présence sont reconstruits à partir des agents par un scan complet (en quelques minutes). Seuls `users`, `nodes` (secrets) et `watch_progress` sont des données propres à la gateway, et elles sont petites.
@@ -434,7 +434,7 @@ media-mesh/
 |---|---|---|
 | **0** | **Cadrage** | ✅ Débit mesuré (760/940 Mb/s) ; ✅ domaine `du-cray.eu` ; ✅ redirection de port possible ; ⬜ emplacement du reverse proxy confirmé ; ⬜ clé TMDB obtenue. |
 | **1** ✅ | **Infrastructure de dev, catalogue films et séries** | `docker compose -f docker-compose.dev.yml up` → 2 agents `online` ; `GET /api/v1/titles` liste les films **et** une série avec ses épisodes, identifiés dans TMDB ; un même film présent sur les 2 agents (deux fichiers différents) n'apparaît **qu'une fois**, avec 2 sources. |
-| **2** | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. |
+| **2** ✅ | **Présence et bascule** | `docker stop agent-1` → `offline` en moins de 60 s ; un film présent sur les deux agents reste lisible ; un film présent seulement sur agent-1 est marqué indisponible. Un scan interrompu ne retire aucune source. *Ajouté : la gateway retrouve ses agents seule après une coupure, et reconstruit son catalogue après la perte de sa base (`scripts/check-jalon2.py`).* |
 | **3** | **Lecture directe, avance rapide et téléchargement** | `curl -i -H "Range: bytes=0-1023" …/file` → `206` ; avance à 50 % instantanée dans VLC et dans le navigateur (MP4) ; un téléchargement interrompu puis repris avec `curl -C -` donne un fichier dont le `sha256` correspond. |
 | **4** | **Remux et transcodage HLS** | Un MKV H.264 + AC3 se lit dans Chrome en `remux` ; un fichier HEVC avec un profil client `["h264"]` passe en `transcode` ; quand les emplacements de transcodage sont pleins, `/play` choisit une autre source ou répond `503` ; le processus ffmpeg s'arrête 60 s après la fin de la lecture. |
 | **5** | **Utilisateurs et exposition** | Connexion via Authentik ; `app.` via le tunnel Cloudflare, `stream.` en accès direct HTTPS ; le budget de débit refuse le flux N+1 ; tableau de bord Grafana minimal. |

@@ -9,7 +9,15 @@ from contextlib import contextmanager
 
 from .config import get_settings
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Migrations appliquées dans l'ordre au-dessus du schéma de base (version 1).
+MIGRATIONS: dict[int, str] = {
+    2: """
+    ALTER TABLE nodes ADD COLUMN probe_failures INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE nodes ADD COLUMN last_probe_at INTEGER;
+    """,
+}
 
 SCHEMA = """
 CREATE TABLE users (
@@ -173,11 +181,14 @@ def init_db(path: str | None = None) -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(f"Base en version {version}, plus récente que le code ({SCHEMA_VERSION})")
         if version == 0:
             conn.executescript(SCHEMA)
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif version > SCHEMA_VERSION:
-            raise RuntimeError(f"Base en version {version}, plus récente que le code ({SCHEMA_VERSION})")
+            conn.execute("PRAGMA user_version = 1")
+            version = 1
+        for target in range(version + 1, SCHEMA_VERSION + 1):
+            conn.executescript(f"BEGIN; {MIGRATIONS[target]} PRAGMA user_version = {target}; COMMIT;")
     finally:
         conn.close()
 

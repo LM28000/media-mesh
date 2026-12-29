@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import sqlite3
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from . import library
@@ -28,7 +27,6 @@ class EnrollIn(BaseModel):
 class HeartbeatIn(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     agent_version: str | None = Field(default=None, max_length=40)
-    overlay_host: str | None = Field(default=None, max_length=255)
     api_port: int = Field(default=8787, ge=1, le=65535)
     active_transcodes: int = Field(default=0, ge=0)
     max_transcode_slots: int = Field(default=1, ge=0, le=32)
@@ -132,7 +130,12 @@ def enroll(body: EnrollIn, conn: sqlite3.Connection = Depends(get_conn)) -> dict
 
 
 @router.post("/heartbeat")
-def heartbeat(body: HeartbeatIn, node_id: str = Depends(require_agent), conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+def heartbeat(
+    body: HeartbeatIn,
+    request: Request,
+    node_id: str = Depends(require_agent),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict:
     ts = now()
     with transaction(conn):
         # Upsert : un agent correctement signé mais inconnu (gateway reconstruite) est recréé.
@@ -146,7 +149,9 @@ def heartbeat(body: HeartbeatIn, node_id: str = Depends(require_agent), conn: sq
                 name = COALESCE(:name, nodes.name),
                 overlay_host = excluded.overlay_host,
                 api_port = excluded.api_port,
-                status = 'online',
+                -- Un heartbeat prouve que l'agent joint la gateway, pas l'inverse : « degraded »
+                -- n'est levé que par une sonde réussie (presence.py).
+                status = CASE WHEN nodes.status = 'degraded' THEN 'degraded' ELSE 'online' END,
                 last_heartbeat = excluded.last_heartbeat,
                 agent_version = excluded.agent_version,
                 max_transcode_slots = excluded.max_transcode_slots,
@@ -154,39 +159,17 @@ def heartbeat(body: HeartbeatIn, node_id: str = Depends(require_agent), conn: sq
                 cpu_load = excluded.cpu_load,
                 scan_state = excluded.scan_state
             """,
-            {**body.model_dump(), "id": node_id, "insert_name": body.name or f"node-{node_id[:8]}", "ts": ts},
+            {
+                **body.model_dump(),
+                "id": node_id,
+                "insert_name": body.name or f"node-{node_id[:8]}",
+                # Adresse observée plutôt que déclarée : évite qu'un agent fasse sonder un hôte arbitraire.
+                "overlay_host": request.client.host if request.client else None,
+                "ts": ts,
+            },
         )
         row = conn.execute("SELECT sync_generation, enabled FROM nodes WHERE id = ?", (node_id,)).fetchone()
     return {"committed_generation": row["sync_generation"], "enabled": bool(row["enabled"]), "server_time": ts}
-
-
-def mark_stale_nodes_offline(conn: sqlite3.Connection, offline_after_sec: int, at: int | None = None) -> int:
-    limit = (at if at is not None else now()) - offline_after_sec
-    cur = conn.execute(
-        "UPDATE nodes SET status = 'offline' WHERE status != 'offline' AND (last_heartbeat IS NULL OR last_heartbeat < ?)",
-        (limit,),
-    )
-    return cur.rowcount
-
-
-async def presence_loop() -> None:
-    settings = get_settings()
-
-    def _tick() -> int:
-        conn = connect()
-        try:
-            return mark_stale_nodes_offline(conn, settings.offline_after_sec)
-        finally:
-            conn.close()
-
-    while True:
-        try:
-            changed = await asyncio.to_thread(_tick)
-            if changed:
-                log.info("%d nœud(s) passé(s) hors ligne", changed)
-        except Exception:
-            log.exception("échec de la boucle de présence")
-        await asyncio.sleep(5)
 
 
 # --- Synchronisation -----------------------------------------------------------------------

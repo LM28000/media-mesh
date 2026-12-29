@@ -15,8 +15,9 @@ from .config import Settings, get_settings
 from .scanner import ScanAborted, scan
 from .state import State
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 SYNC_BATCH_SIZE = 500
+MAX_HEARTBEAT_BACKOFF_SEC = 20  # court : la gateway doit retrouver ses agents vite après un redémarrage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("mesh.agent")
@@ -69,7 +70,6 @@ class Agent:
         return {
             "name": self.cfg.node_name,
             "agent_version": __version__,
-            "overlay_host": self.cfg.advertise_host,
             "api_port": self.cfg.api_port,
             "active_transcodes": 0,
             "max_transcode_slots": self.cfg.max_transcode_slots,
@@ -91,7 +91,7 @@ class Agent:
                     log.info("génération gateway=%s locale=%s : resynchronisation", r["committed_generation"], local)
                     self.resync.set()
             except (GatewayUnavailable, GatewayError) as exc:
-                delay = min(delay * 2, 60)
+                delay = min(delay * 2, MAX_HEARTBEAT_BACKOFF_SEC)
                 log.warning("heartbeat en échec (prochain essai dans %ds) : %s", delay, exc)
             await asyncio.sleep(delay)
 
